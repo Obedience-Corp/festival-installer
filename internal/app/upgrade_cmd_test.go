@@ -31,6 +31,8 @@ func TestParseUpgradeArgv(t *testing.T) {
 		{cmd: "reinstall obedience-festival from https://github.com/Obedience-Corp/festival/releases/latest", ok: false},
 		{cmd: "curl -fsSL https://example/install.sh | bash", ok: false},
 		{cmd: "", ok: false},
+		{cmd: "festival update", ok: false},
+		{cmd: "Festival.exe update", ok: false},
 	}
 	for _, tc := range tests {
 		tool, args, ok := ParseUpgradeArgv(tc.cmd)

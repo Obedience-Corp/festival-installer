@@ -59,10 +59,10 @@ func updateFestival(ctx context.Context, opts UpdateOptions) (UpdateResult, stri
 		return UpdateResult{}, "", err
 	}
 
-	// Dual and package origin never plant ~/.obey/installer from update
+	// A package-owned suite never plants ~/.obey/installer from update
 	// (including --force: tell the user to `festival install --force`).
 	origin, _ := DetectSuite(ctx)
-	if !managedToolchain(ctx) && (origin.Kind == OriginPackage || origin.Dual) {
+	if !managedToolchain(ctx) && packageOwnsSuite(origin) {
 		return packageUpdateResult(ctx, opts, origin, selfPlacement, selfPath)
 	}
 

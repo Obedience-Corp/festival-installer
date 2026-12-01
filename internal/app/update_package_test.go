@@ -154,6 +154,71 @@ func TestUpdateFestival_DualReportsPackage(t *testing.T) {
 	}
 }
 
+// writeManagedSuiteBehindPATH plants camp and fest in the managed bin and a
+// festival hub in a second directory, the shape of a hub run from outside
+// ~/.obey/installer/bin. The managed bin comes first on PATH.
+func writeManagedSuiteBehindPATH(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("FESTIVAL_HOME", home)
+	managed := filepath.Join(home, "bin")
+	if err := os.MkdirAll(managed, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\necho 0.3.1\n"
+	for _, name := range []string{"camp", "fest"} {
+		if err := os.WriteFile(filepath.Join(managed, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	external := t.TempDir()
+	if err := os.WriteFile(filepath.Join(external, "festival"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", managed+string(os.PathListSeparator)+external)
+}
+
+func TestUpdateFestival_ManagedDualStaysManaged(t *testing.T) {
+	writeManagedSuiteBehindPATH(t)
+	stubLatestSuite(t, "0.3.3", nil)
+
+	origin, _ := DetectSuite(context.Background())
+	if origin.Kind != OriginManaged || !origin.Dual {
+		t.Fatalf("fixture origin kind=%q dual=%v, want managed and dual", origin.Kind, origin.Dual)
+	}
+	res, _, _ := UpdateFestival(context.Background(), UpdateOptions{})
+	if res.Action == "package" {
+		t.Fatalf("a managed suite on PATH must not be handed to a package manager; upgrade=%q", res.Upgrade)
+	}
+}
+
+func TestRefusePackageChannel_ManagedDualInstalls(t *testing.T) {
+	writeManagedSuiteBehindPATH(t)
+
+	if err := refusePackageChannel(context.Background(), false); err != nil {
+		t.Fatalf("a managed suite on PATH must stay installable, got %v", err)
+	}
+}
+
+func TestPackageOwnsSuite(t *testing.T) {
+	tests := []struct {
+		origin SuiteOrigin
+		want   bool
+	}{
+		{SuiteOrigin{Kind: OriginPackage}, true},
+		{SuiteOrigin{Kind: OriginPackage, Dual: true}, true},
+		{SuiteOrigin{Kind: OriginLeftover, Dual: true}, true},
+		{SuiteOrigin{Kind: OriginManaged, Dual: true}, false},
+		{SuiteOrigin{Kind: OriginManaged}, false},
+		{SuiteOrigin{Kind: OriginAbsent}, false},
+	}
+	for _, tc := range tests {
+		if got := packageOwnsSuite(tc.origin); got != tc.want {
+			t.Errorf("kind=%q dual=%v: got %v, want %v", tc.origin.Kind, tc.origin.Dual, got, tc.want)
+		}
+	}
+}
+
 func TestPackageUpdateWarning(t *testing.T) {
 	got := packageUpdateWarning("0.3.1", "0.3.3", "yay -Syu festival-bin")
 	if !strings.Contains(got, "update available: 0.3.1 -> 0.3.3") {

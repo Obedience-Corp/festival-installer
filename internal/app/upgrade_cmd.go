@@ -20,7 +20,8 @@ func PackageUpgradeAvailable(res UpdateResult) bool {
 
 // ParseUpgradeArgv splits a package-manager upgrade line into a binary and
 // args the hub can exec. Shell pipelines, URLs, and prose ("reinstall X from")
-// return ok=false so the TUI/CLI keep printing the line instead of running it.
+// return ok=false so the TUI/CLI keep printing the line instead of running it,
+// and so does a line that runs festival itself.
 func ParseUpgradeArgv(cmd string) (tool string, args []string, ok bool) {
 	cmd = strings.TrimSpace(cmd)
 	if cmd == "" {
@@ -41,6 +42,11 @@ func ParseUpgradeArgv(cmd string) (tool string, args []string, ok bool) {
 	}
 	tool = fields[0]
 	if strings.Contains(tool, "/") {
+		return "", nil, false
+	}
+	// The hub's own command is never a package-manager upgrade. Running it
+	// from inside `festival update` would start the same update again.
+	if strings.TrimSuffix(strings.ToLower(tool), ".exe") == selfBinaryName {
 		return "", nil, false
 	}
 	return tool, fields[1:], true
