@@ -90,7 +90,7 @@ func refusePackageChannel(ctx context.Context, force bool) error {
 		return nil
 	}
 	origin, _ := DetectSuite(ctx)
-	if origin.Kind != OriginPackage && !origin.Dual {
+	if !packageOwnsSuite(origin) {
 		return nil
 	}
 	msg := "refusing to plant ~/.obey/installer over a package install"

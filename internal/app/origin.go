@@ -236,3 +236,14 @@ func binDirHasSuite(binDir string) bool {
 	}
 	return false
 }
+
+// packageOwnsSuite reports whether the suite on PATH belongs to something other
+// than festival, so update and install must leave ~/.obey/installer alone. A
+// managed suite that wins PATH stays festival's to update even when other
+// copies sit behind it: those copies are Dual, but they are not what runs.
+func packageOwnsSuite(origin SuiteOrigin) bool {
+	if origin.Kind == OriginPackage {
+		return true
+	}
+	return origin.Dual && origin.Kind != OriginManaged
+}
