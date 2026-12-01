@@ -1,4 +1,4 @@
-//go:build !notty
+//go:build !notty && !container_fs && !app_native
 
 package cli_test
 

@@ -1,4 +1,4 @@
-//go:build !(app_native || (container_fs && linux))
+//go:build !container_fs && !app_native
 
 package app
 

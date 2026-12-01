@@ -1,3 +1,5 @@
+//go:build !container_fs && !app_native
+
 package launch
 
 import (
