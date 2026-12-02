@@ -317,15 +317,15 @@ func (s *shScanner) ansiQuoted() {
 func (s *shScanner) doubleQuoted() {
 	for s.i++; s.i < len(s.src); s.i++ {
 		c := s.src[s.i]
-		switch {
-		case c == '\\':
+		switch c {
+		case '\\':
 			s.i++
 			if s.i < len(s.src) {
 				s.word.WriteByte(s.src[s.i])
 			}
-		case c == '"':
+		case '"':
 			return
-		case c == '$' || c == '`':
+		case '$', '`':
 			s.w.dynamic = true
 			s.expansion()
 			if s.failed {
@@ -386,21 +386,21 @@ func isNameByte(c byte) bool {
 func (s *shScanner) skipGroup(open, close byte) {
 	depth := 0
 	for ; s.i < len(s.src); s.i++ {
-		switch c := s.src[s.i]; {
-		case c == '\\':
+		switch s.src[s.i] {
+		case '\\':
 			s.i++
-		case c == '\'':
+		case '\'':
 			for s.i++; s.i < len(s.src) && s.src[s.i] != '\''; s.i++ {
 			}
-		case c == '"':
+		case '"':
 			for s.i++; s.i < len(s.src) && s.src[s.i] != '"'; s.i++ {
 				if s.src[s.i] == '\\' {
 					s.i++
 				}
 			}
-		case c == open:
+		case open:
 			depth++
-		case c == close:
+		case close:
 			depth--
 			if depth == 0 {
 				return
