@@ -95,7 +95,9 @@ func TestIntegrationShimsLongFunctionShadowedGetsBlock(t *testing.T) {
 			f.provider(late, "claude")
 			f.appendRC(f.pathLine(late))
 			r := repairOK(t, shell)
-			if c := providerCheck(t, r, "claude"); c.Status != providerReordered || !c.OwnDefinition {
+			// The block is moved for the shadow; whether the long function then
+			// reaches the shim is still not known, so it is not claimed.
+			if c := providerCheck(t, r, "claude"); c.Status != providerUnclassified || !c.OwnDefinition {
 				t.Fatalf("claude %+v", c)
 			}
 			if !strings.HasSuffix(f.readRC(), shellsetup.ShimBlock(shell, f.shims)) {
