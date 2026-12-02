@@ -152,6 +152,8 @@ func TestProviderCheckMessages(t *testing.T) {
 			"You removed Festival's provider PATH line from /h/.zshrc. To let Festival keep it first again: `festival setup integrations --enable`. To turn provider wrapping off: `festival setup integrations --disable`."},
 		{"keep path order", providerReport{KeepOrder: true}, shadow, shadow, providerShadowed, false, undoEnable,
 			"You asked Festival to keep your PATH order, so typed claude resolves to /h/late/claude, not to Festival's shim. To let Festival keep its provider PATH line first again: `festival setup integrations --enable`. To turn provider wrapping off: `festival setup integrations --disable`."},
+		{"moved but the definition never runs the name", providerReport{Shell: "bash", Profile: "/h/.zshrc", Written: []string{"/h/.zshrc"}}, shadow, map[string]providerState{"claude": {Status: providerAbsolute, Token: "npx", Own: true}}, providerAbsolute, false, "",
+			"Your own claude command in bash runs npx directly, so Festival cannot wrap it. To start it under obey: obey wrap claude."},
 		{"read-only", providerReport{Profile: "/h/.zshrc", Unwritable: []string{"/h/.zshrc (it is read-only)"}}, shadow, shadow, providerShadowed, false, "",
 			"claude resolves to /h/late/claude, ahead of Festival's provider PATH line. Festival did not change /h/.zshrc (it is read-only). To start it under obey anyway: obey wrap claude. To turn provider wrapping off: `festival setup integrations --disable`."},
 	}

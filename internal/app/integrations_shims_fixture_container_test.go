@@ -43,6 +43,8 @@ type shimFixture struct {
 	ran     string
 	hooks   string
 	profile string
+	// ensureError, when set, makes the fake's ensure fail every shim with it.
+	ensureError string
 }
 
 func newShimFixture(t *testing.T, shell string, mode shimObeyMode) *shimFixture {
@@ -219,7 +221,12 @@ func (f *shimFixture) setObey(mode shimObeyMode) {
 	case shimObeyCheckHangs:
 		check = "\tsleep 60"
 	case shimObeyRefuses:
-		ensure = "\techo '{\"schema_version\":__SCHEMA__,\"command\":\"ensure\",\"ok\":false,\"shims\":[{\"name\":\"claude\",\"status\":\"error\",\"message\":\"refused for a reason the installer does not know\"},{\"name\":\"codex\",\"status\":\"error\",\"message\":\"x\"},{\"name\":\"grok\",\"status\":\"error\",\"message\":\"x\"}]}'\n\texit 1"
+		f.ensureError = "obey path must be an absolute path without quotes, newlines, or (for a directory) colons"
+	}
+	if f.ensureError != "" {
+		ensure = "\techo '{\"schema_version\":__SCHEMA__,\"command\":\"ensure\",\"ok\":false,\"shims\":[{\"name\":\"claude\",\"status\":\"error\",\"message\":\"" + f.ensureError + "\"},{\"name\":\"codex\",\"status\":\"error\",\"message\":\"" + f.ensureError + "\"},{\"name\":\"grok\",\"status\":\"error\",\"message\":\"" + f.ensureError + "\"}]}'\n\texit 1"
+	}
+	switch mode {
 	case shimObeyOldCheckHangs:
 		ensure, check = "\texit 1", "\tsleep 60"
 	}

@@ -171,6 +171,10 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsUnsupportedPath/colon/bash
         TestIntegrationShimsUnsupportedPath/double_quote/bash
         TestIntegrationShimsObeyRefusalIsAFinding/bash
+        TestIntegrationShimsEnsureErrorsAreFailures/eacces/bash
+        TestIntegrationShimsEnsureErrorsAreFailures/enospc/bash
+        TestIntegrationShimsEnsureErrorsAreFailures/read_only/bash
+        TestIntegrationShimsShadowedNpxAliasIsNotReordered/zsh
         TestIntegrationShimsApplyHangingProbeIsBounded/bash
         TestIntegrationShimsSlowLoginStartGivesPartialCheck/bash
         TestIntegrationShimsBashNonLoginOnlyDefinitions/absolute_alias

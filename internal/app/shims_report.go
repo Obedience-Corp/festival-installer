@@ -47,7 +47,7 @@ func providerChecksFor(rep providerReport, before, after map[string]providerStat
 		case now.Status == providerShadowed:
 			c.Status, c.Path, c.Shadow = providerShadowed, rep.Profile, now.Winner
 			c.Message = fmt.Sprintf("%s still resolves to %s. Festival's provider PATH line is already at the end of %s, so something that runs after it (a login file, a file your startup sources, or a shell hook) puts %s first. To start it under obey anyway: obey wrap %s. To turn provider wrapping off: `%s`.", name, shown(now.Resolved), rep.Profile, shownDir(now.Winner), name, undoDisable)
-		case was.Status == providerShadowed && len(rep.Written) > 0:
+		case was.Status == providerShadowed && len(rep.Written) > 0 && (now.Status == providerReady || now.Status == providerWrapped):
 			c.Status, c.Path, c.Undo, c.Shadow = providerReordered, rep.Written[0], undoKeepPathOrder, was.Winner
 			c.Message = fmt.Sprintf("Festival put its provider PATH line at the end of %s so typed %s runs under obey. %s put %s ahead of it. To undo: `%s`.", strings.Join(rep.Written, ", "), name, shadowCause(rep.Evidence[name]), shownDir(was.Winner), undoKeepPathOrder)
 		default:

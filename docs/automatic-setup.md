@@ -103,8 +103,10 @@ The probe starts your real shell as an interactive shell, so system startup
 files also run (macOS `/etc/zshrc`, `/etc/zprofile`, `/etc/bashrc`,
 `/etc/profile`; Linux `/etc/zsh/*`, `/etc/bash.bashrc`; fish
 `/etc/fish/config.fish`, `vendor_conf.d` and `conf.d`) and can change what a
-typed name resolves to. A name a system file puts ahead of the shim is
-reported `shadowed`; the repair cannot change system files.
+typed name resolves to. System files that run before your own startup file
+are overridden by Festival's helper or its provider block; one that runs after
+it (such as `/etc/zlogin`) can still put another directory first, which is
+reported `shadowed` and which the repair cannot change.
 
 A file named `<startup file>.bak.<number>` next to `.zshrc` is made by Grok's
 installer on its first edit (it also adds zsh `fpath` and `compinit` lines to

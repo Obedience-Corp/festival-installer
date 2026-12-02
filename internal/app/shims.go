@@ -118,6 +118,9 @@ func classifyShimsRun(out string, runErr error) shimsRun {
 		if refused, detail := allShimsRefused(res.Shims); refused {
 			return shimsRun{Outcome: shimsRefused, Detail: detail}
 		}
+		if len(res.Shims) > 0 && res.Shims[0].Message != "" {
+			return shimsRun{Outcome: shimsFailed, Detail: shortDetail(res.Shims[0].Message, nil)}
+		}
 		return shimsRun{Outcome: shimsFailed, Detail: shortDetail(out, runErr)}
 	}
 	return shimsRun{Outcome: shimsSupported}
@@ -249,8 +252,13 @@ func refusedCharacter(path string, dir bool) string {
 	return ""
 }
 
-// allShimsRefused: obey answered, wrote nothing, and gave a reason for every
-// shim; the person's setup, not a passing fault.
+// obeyPathRefusal is the text obey gives when a path cannot be carried by a
+// shim (obey internal/ptywrap/shim.go quoteShimPath, line 184 at 2d68252a).
+const obeyPathRefusal = "must be an absolute path without quotes, newlines, or (for a directory) colons"
+
+// allShimsRefused: obey refused every shim because of the person's install
+// path, which no repair can change. Any other all-error answer (permission
+// denied, no space left, a read-only file system) is a failure, not this.
 func allShimsRefused(shims []struct {
 	Status  string `json:"status"`
 	Message string `json:"message"`
@@ -259,7 +267,7 @@ func allShimsRefused(shims []struct {
 		return false, ""
 	}
 	for _, s := range shims {
-		if s.Status != "error" {
+		if s.Status != "error" || !strings.Contains(s.Message, obeyPathRefusal) {
 			return false, ""
 		}
 	}

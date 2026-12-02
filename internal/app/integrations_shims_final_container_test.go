@@ -148,3 +148,26 @@ func TestIntegrationShimsStampStaleIsNotReady(t *testing.T) {
 		}
 	})
 }
+
+// TestIntegrationShimsShadowedNpxAliasIsNotReordered: moving the block does
+// not wrap an alias that never runs the bare name, so it is not reported as
+// running under obey.
+func TestIntegrationShimsShadowedNpxAliasIsNotReordered(t *testing.T) {
+	// zsh, probed once: the PATH shadow is seen first, the block is written,
+	// and the re-probe finds the alias never runs the bare name. (In bash the
+	// login start already reports absolute_path, which outranks shadowed.)
+	t.Run("zsh", func(t *testing.T) {
+		f := newShimFixture(t, "zsh", shimObeySupported)
+		f.writeRC(f.pathLine(f.real) + aliasLine("zsh", "claude", "npx @anthropic-ai/claude-code"))
+		repairOK(t, "zsh")
+		f.provider(filepath.Join(f.home, "late-bin"), "claude")
+		f.appendRC(f.pathLine(filepath.Join(f.home, "late-bin")))
+		r := repairOK(t, "zsh")
+		if !strings.HasSuffix(f.readRC(), shellsetup.ShimBlock("zsh", f.shims)) {
+			t.Fatal("control: the block was not written for the shadow")
+		}
+		if c := providerCheck(t, r, "claude"); c.Status != providerAbsolute || !strings.Contains(c.Message, "npx") {
+			t.Fatalf("claude %+v", c)
+		}
+	})
+}

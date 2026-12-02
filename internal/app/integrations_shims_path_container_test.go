@@ -104,7 +104,50 @@ func TestIntegrationShimsObeyRefusalIsAFinding(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			assertFunctionHelperFinding(t, f, r, causeShimsRefused, "refused for a reason the installer does not know")
+			assertFunctionHelperFinding(t, f, r, causeShimsRefused, "without quotes, newlines")
 		}
 	})
+}
+
+// TestIntegrationShimsEnsureErrorsAreFailures: obey failing every shim for a
+// reason other than a path it cannot carry is shims/failed; the working shims
+// and the stamp from the run before, and the startup files, stay as they were.
+func TestIntegrationShimsEnsureErrorsAreFailures(t *testing.T) {
+	for label, message := range map[string]string{
+		"eacces":    "open shims/.claude.tmp: permission denied",
+		"enospc":    "write shims/.claude.tmp: no space left on device",
+		"read_only": "open shims/.claude.tmp: read-only file system",
+	} {
+		t.Run(label+"/bash", func(t *testing.T) {
+			f := newShimFixture(t, "bash", shimObeySupported)
+			f.appendRC(f.pathLine(f.lateBin("grok")))
+			repairOK(t, "bash")
+			before := map[string]string{}
+			watched := append(f.profiles(), f.shimPath("claude"), f.shimPath("grok"), filepath.Join(f.shims, ".obey-wrap-stamp"), filepath.Join(f.managed, "shell", "festival.bash"))
+			for _, path := range watched {
+				before[path] = fileStamp(t, path)
+			}
+			if label == "read_only" {
+				if err := os.Chmod(f.shims, 0o555); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(f.shims, 0o755) })
+			}
+			f.ensureError = message
+			f.setObey(shimObeySupported)
+			r, err := ReconcileIntegrations(context.Background(), IntegrationOptions{Shell: "bash"})
+			if err != nil || r.Ready {
+				t.Fatalf("repair: %+v %v", r, err)
+			}
+			failed := shimChecks(r, "shims", "failed")
+			if len(failed) != 1 || failed[0].TimedOut || !failed[0].Repairable || !strings.Contains(failed[0].Message, message) || len(shimChecks(r, "provider_wrapper", "shims_unavailable")) != 0 {
+				t.Fatalf("checks %+v", r.Checks)
+			}
+			for _, path := range watched {
+				if fileStamp(t, path) != before[path] {
+					t.Fatalf("a failed ensure changed %s", path)
+				}
+			}
+		})
+	}
 }
