@@ -1,0 +1,171 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/Obedience-Corp/festival-installer/internal/shellsetup"
+)
+
+const (
+	causeShimsUnsupported = "shims_unsupported"
+	causeShellInit        = "shell_init"
+	shimsDirName          = "shims"
+	shimsSchemaVersion    = 1
+)
+
+var providerNames = []string{"claude", "codex", "grok"}
+
+type shimsOutcome int
+
+const (
+	shimsSupported shimsOutcome = iota
+	shimsFailed
+	shimsUnavailable
+	shimsSchemaMismatch
+)
+
+type shimsRun struct {
+	Outcome shimsOutcome
+	Detail  string
+}
+
+type shimPlan struct {
+	Dir         string
+	Active      bool
+	Unavailable string
+}
+
+func (p shimPlan) activeDir() string {
+	if p.Active {
+		return p.Dir
+	}
+	return ""
+}
+
+func shimsDir(home string) string { return filepath.Join(home, shimsDirName) }
+
+func runShims(ctx context.Context, obeyPath, verb, dir string) (shimsRun, error) {
+	args := []string{"wrap", "shims", verb, "--dir", dir}
+	if verb != "remove" {
+		args = append(args, "--obey", obeyPath)
+	}
+	args = append(args, "--json")
+	out, err := shellsetup.Run(ctx, obeyPath, args...)
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return shimsRun{}, fmt.Errorf("obey wrap shims %s: %w", verb, err)
+	}
+	return classifyShimsRun(out, err), nil
+}
+
+func classifyShimsRun(out string, runErr error) shimsRun {
+	var res struct {
+		SchemaVersion int  `json:"schema_version"`
+		OK            bool `json:"ok"`
+	}
+	if json.Unmarshal([]byte(strings.TrimSpace(out)), &res) != nil || res.SchemaVersion == 0 {
+		return shimsRun{Outcome: shimsUnavailable, Detail: shortDetail(out, runErr)}
+	}
+	if res.SchemaVersion != shimsSchemaVersion {
+		return shimsRun{Outcome: shimsSchemaMismatch, Detail: fmt.Sprintf("obey reported provider shim schema %d, this installer reads %d", res.SchemaVersion, shimsSchemaVersion)}
+	}
+	if runErr != nil || !res.OK {
+		return shimsRun{Outcome: shimsFailed, Detail: shortDetail(out, runErr)}
+	}
+	return shimsRun{Outcome: shimsSupported}
+}
+
+func shortDetail(out string, err error) string {
+	text := strings.TrimSpace(out)
+	if text == "" && err != nil {
+		text = err.Error()
+	}
+	if i := strings.IndexByte(text, '\n'); i >= 0 {
+		text = text[:i]
+	}
+	if len(text) > 200 {
+		text = text[:200]
+	}
+	return text
+}
+
+func installerOwnsObey(ctx context.Context, path string) bool {
+	if _, found, err := readReceipt(ctx, ObeyPackageID); err != nil || !found {
+		return false
+	}
+	managed := managedToolPath(ctx, "obey")
+	return managed != "" && samePath(path, managed)
+}
+
+func shimsUnavailableReason(run shimsRun) string {
+	if run.Outcome == shimsSchemaMismatch {
+		return run.Detail + ". Update the Festival installer, then repair setup"
+	}
+	return "This obey cannot write provider shims, so Festival keeps its shell functions. Update obey to start your own provider commands under obey"
+}
+
+func (r *IntegrationReport) planShims(ctx context.Context, home, obeyPath string, check bool) (shimPlan, bool) {
+	dir := shimsDir(home)
+	verb := "ensure"
+	if check {
+		verb = "check"
+	}
+	run, err := runShims(ctx, obeyPath, verb, dir)
+	if err != nil {
+		r.add("shims", "failed", "Provider shims could not be checked or written: "+err.Error(), dir, true)
+		r.markTimedOut(err)
+		return shimPlan{}, false
+	}
+	switch run.Outcome {
+	case shimsSupported:
+		message := "Provider shims are written."
+		if check {
+			message = "Provider shims are current."
+		}
+		r.add("shims", "ready", message, dir, false)
+		return shimPlan{Dir: dir, Active: true}, true
+	case shimsFailed:
+		if check {
+			r.add("shims", "stale", "Provider shims need repair: "+run.Detail, dir, true)
+			return shimPlan{Dir: dir, Active: true}, true
+		}
+		r.add("shims", "failed", "Provider shims could not be written: "+run.Detail, dir, true)
+		return shimPlan{}, false
+	}
+	if run.Outcome == shimsUnavailable && installerOwnsObey(ctx, obeyPath) {
+		r.add("obey", "upgrade_required", "Update obey: it cannot write provider shims yet. Until then Festival keeps its shell functions.", obeyPath, true)
+		r.Checks[len(r.Checks)-1].Cause = causeShimsUnsupported
+	}
+	return shimPlan{Unavailable: shimsUnavailableReason(run)}, true
+}
+
+func (r *IntegrationReport) markTimedOut(err error) {
+	if errors.Is(err, context.DeadlineExceeded) && len(r.Checks) > 0 {
+		r.Checks[len(r.Checks)-1].TimedOut = true
+	}
+}
+
+func (r *IntegrationReport) addProvider(c IntegrationCheck, lowersReady bool) {
+	r.Checks = append(r.Checks, c)
+	if lowersReady {
+		r.Ready = false
+	}
+}
+
+func (r *IntegrationReport) providerShimsUnavailable(shell, path, reason string, custom []string) {
+	own := map[string]bool{}
+	for _, name := range custom {
+		own[name] = true
+	}
+	for _, name := range providerNames {
+		message := fmt.Sprintf("%s. Festival keeps the shell function for %s in %s.", reason, name, shell)
+		if own[name] {
+			message = fmt.Sprintf("%s. Your own %s command in %s stays as it is and does not start under obey. To start it under obey now, run obey wrap %s.", reason, name, shell, name)
+		}
+		r.addProvider(IntegrationCheck{ID: "provider_wrapper", Status: "shims_unavailable", Message: message, Path: path, Provider: name}, false)
+	}
+}

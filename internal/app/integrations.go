@@ -19,11 +19,18 @@ import (
 const IntegrationSchema = "festival-integrations/v1"
 
 type IntegrationCheck struct {
-	ID         string `json:"id"`
-	Status     string `json:"status"`
-	Message    string `json:"message"`
-	Path       string `json:"path,omitempty"`
-	Repairable bool   `json:"repairable"`
+	ID            string `json:"id"`
+	Status        string `json:"status"`
+	Message       string `json:"message"`
+	Path          string `json:"path,omitempty"`
+	Repairable    bool   `json:"repairable"`
+	Provider      string `json:"provider,omitempty"`
+	Resolved      string `json:"resolved,omitempty"`
+	Shadow        string `json:"shadow,omitempty"`
+	Undo          string `json:"undo,omitempty"`
+	TimedOut      bool   `json:"timed_out,omitempty"`
+	Cause         string `json:"cause,omitempty"`
+	OwnDefinition bool   `json:"own_definition,omitempty"`
 }
 
 type IntegrationReport struct {
@@ -233,6 +240,7 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 	origin, _ := DetectSuite(ctx)
 	var paths, snippets, helpers []string
 	wrap := runtime.GOOS != "windows" && shell != "powershell" && shell != "pwsh"
+	var shim shimPlan
 	for _, tool := range []string{"camp", "fest", "obey"} {
 		path, _, err := resolveToolFrom(ctx, tool, origin)
 		if err != nil && tool == "obey" {
@@ -255,6 +263,16 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 			r.add("wrapper", "not_required", "PTY provider wrapping is supported in Bash, Zsh and Fish on Linux and macOS.", path, false)
 			continue
 		}
+		if tool == "obey" {
+			plan, ok := r.planShims(ctx, home, path, check)
+			if !ok {
+				return
+			}
+			shim = plan
+			if shim.Active {
+				continue
+			}
+		}
 		// pwsh selects an executable/profile, while both editions use the
 		// PowerShell dialect expected by camp/fest's generators.
 		dialect := shell
@@ -268,11 +286,12 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 		out, err := shellsetup.Run(ctx, path, args...)
 		if err != nil || strings.TrimSpace(out) == "" {
 			r.add(tool, "upgrade_required", fmt.Sprintf("Update or repair %s: shell integration could not be generated (%v).", tool, err), path, true)
+			r.Checks[len(r.Checks)-1].Cause = causeShellInit
 			return
 		}
 		snippets = append(snippets, out)
 	}
-	if len(snippets) == 0 {
+	if len(snippets) == 0 && !shim.Active {
 		for _, profile := range settings.Files {
 			r.profile(ctx, profile, "", home, check)
 		}
@@ -282,7 +301,7 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 	if shell == "pwsh" || shell == "powershell" {
 		helper += ".ps1"
 	}
-	content := shellsetup.Header(shell, paths) + strings.Join(snippets, "\n")
+	content := shellsetup.HeaderWithShims(shell, paths, shim.activeDir()) + strings.Join(snippets, "\n")
 	file, err := shellsetup.Read(helper)
 	if err != nil {
 		r.add("helper", "failed", err.Error(), helper, true)
@@ -314,11 +333,15 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 		r.profile(ctx, profile, shellsetup.Block(shellsetup.Source(shell, helper)), home, check)
 	}
 	for _, c := range r.Checks[checksAt:] {
+		if c.Cause == causeShimsUnsupported {
+			continue
+		}
 		if c.Status != "ready" && c.Status != "not_required" {
 			return
 		}
 	}
-	args := []string{"-lic", shellsetup.ProbeHelpers(shell, helpers, wrap)}
+	probeWrap := wrap && !shim.Active
+	args := []string{"-lic", shellsetup.ProbeHelpers(shell, helpers, probeWrap)}
 	if shell == "pwsh" || shell == "powershell" {
 		args = []string{"-NoLogo", "-NoExit"}
 	}
@@ -332,8 +355,8 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 		r.add("fresh_shell", "failed", "The shell did not load the expected helpers. Check terminal startup errors, then repair setup.", target.Path, true)
 		return
 	}
-	for _, provider := range shellsetup.ProviderConflicts(out) {
-		r.add("provider_wrapper", "conflict", fmt.Sprintf("Preserved your custom %s command in %s. For controllable terminal sessions, run obey wrap %s explicitly.", provider, shell, provider), target.Path, false)
+	if probeWrap {
+		r.providerShimsUnavailable(shell, target.Path, shim.Unavailable, shellsetup.ProviderConflicts(out))
 	}
 	r.add("fresh_shell", "ready", "New terminals load camp, fest and available provider helpers.", target.Path, false)
 }
