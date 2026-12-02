@@ -1,0 +1,69 @@
+package shellsetup
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestEnsureMarkedAtEnd(t *testing.T) {
+	block := Marked(ShimBegin, ShimEnd, "line")
+	other := Marked(ShimBegin, ShimEnd, "other")
+	cases := []struct {
+		name, in, want string
+	}{
+		{"absent", "a\nb\n", "a\nb\n" + block},
+		{"absent without final newline", "a\nb", "a\nb\n" + block},
+		{"empty file", "", block},
+		{"present and last, unchanged", "a\n" + block, "a\n" + block},
+		{"present and last, replaced in place", "a\n" + other, "a\n" + block},
+		{"present with lines after", "a\n" + other + "b\nc\n", "a\nb\nc\n" + block},
+		{"present with lines after, no final newline", "a\n" + other + "b", "a\nb\n" + block},
+		{"whitespace tail counts as end", "a\n" + block + "\n  \n", "a\n" + block + "\n  \n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := EnsureMarkedAtEnd(tc.in, ShimBegin, ShimEnd, block)
+			if err != nil || got != tc.want {
+				t.Fatalf("got %q %v, want %q", got, err, tc.want)
+			}
+		})
+	}
+	for _, broken := range []string{"a\n" + ShimBegin + "\nb\n", "a\n" + ShimEnd + "\n", block + block, ShimEnd + "\n" + ShimBegin + "\n"} {
+		in := broken
+		got, err := EnsureMarkedAtEnd(in, ShimBegin, ShimEnd, block)
+		if err == nil || got != "" || in != broken {
+			t.Fatalf("broken markers accepted: %q -> %q %v", broken, got, err)
+		}
+		if !strings.Contains(err.Error(), "festival provider shims") {
+			t.Fatalf("error does not name the block: %v", err)
+		}
+	}
+	main := Block("source helper")
+	in := "x\n" + main + other + "y\n"
+	got, err := EnsureMarkedAtEnd(in, ShimBegin, ShimEnd, block)
+	if err != nil || got != "x\n"+main+"y\n"+block {
+		t.Fatalf("main block moved or changed: %q %v", got, err)
+	}
+}
+
+func TestShimBlockText(t *testing.T) {
+	dir := "/home/u/it's a dir/shims"
+	for _, shell := range []string{"bash", "zsh"} {
+		text := ShimBlock(shell, dir)
+		q := Quote(shell, dir)
+		if !strings.HasPrefix(text, ShimBegin+"\n") || !strings.HasSuffix(text, ShimEnd+"\n") {
+			t.Fatalf("%s: markers: %q", shell, text)
+		}
+		if !strings.Contains(text, "case $- in *i*)") || strings.Count(text, q) != 2 || !strings.Contains(text, "export PATH") {
+			t.Fatalf("%s: body: %q", shell, text)
+		}
+	}
+	text := ShimBlock("fish", dir)
+	if !strings.HasPrefix(text, ShimBegin+"\n") || !strings.HasSuffix(text, ShimEnd+"\n") {
+		t.Fatalf("fish markers: %q", text)
+	}
+	q := Quote("fish", dir)
+	if !strings.Contains(text, "if status is-interactive\n") || !strings.Contains(text, "set -gx PATH "+q+" (string match -v -- "+q+" $PATH)\n") {
+		t.Fatalf("fish body: %q", text)
+	}
+}

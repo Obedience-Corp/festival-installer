@@ -69,7 +69,7 @@ shell-integration-container-proof:
     set -euo pipefail
     mkdir -p bin
     CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/shell-integration.test ./internal/shellsetup
-    docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/shell-integration.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run TestZshCompletionPolicyAndLegacyHelper\|TestAppToolDirectorySurvivesShellStartup"'
+    docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/shell-integration.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run TestZshCompletionPolicyAndLegacyHelper\|TestAppToolDirectorySurvivesShellStartup\|TestShimBlock\|TestProbeShims"'
 
 # Verify setup preserves custom launchers while distinguishing broken startup.
 integration-reconcile-container-proof docker_context="":

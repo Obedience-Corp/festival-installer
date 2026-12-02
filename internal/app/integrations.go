@@ -55,7 +55,11 @@ type integrationSettings struct {
 	Disabled bool     `json:"disabled"`
 	Files    []string `json:"files,omitempty"`
 	Helpers  []string `json:"helpers,omitempty"`
+	shim     shimState
 }
+
+// checkBudget bounds a whole --check run, which the app gives 10 seconds.
+const checkBudget = 6 * time.Second
 
 var integrationMu sync.Mutex
 
@@ -79,6 +83,12 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 	if euid == 0 {
 		r.add("user", "failed", "Terminal integration must run as your normal user, without sudo. Run festival setup integrations as yourself.", "", true)
 		return r, nil
+	}
+	parent := ctx
+	if opts.Check {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, checkBudget)
+		defer cancel()
 	}
 	targets, shellErr := integrationShells(ctx, opts.Shell)
 	r.Shell = "unknown"
@@ -112,6 +122,13 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 			return r, fmt.Errorf("read integration preferences: %w", err)
 		}
 	}
+	shimPath := filepath.Join(home, shimStateName)
+	shimFile, shim, err := readShimState(shimPath)
+	if err != nil {
+		shim = shimState{blocked: err.Error()}
+		r.addProvider(IntegrationCheck{ID: "shim_state", Status: "unreadable", Message: "Festival's record of its provider PATH line could not be read (" + err.Error() + "), so it will not add or move that line and will not overwrite the record. Fix or remove " + shimPath + ", then repair setup.", Path: shimPath}, false)
+	}
+	settings.shim = shim
 	if opts.Enable {
 		settings.Disabled = false
 	}
@@ -167,9 +184,12 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 			return r, err
 		}
 		r.Changed = r.Changed || changed
+		if err := writeShimState(ctx, shimFile, settings.shim, home); err != nil {
+			return r, err
+		}
 	}
 	r.NewTerminal = shellChanged && !r.Disabled
-	return r, ctx.Err()
+	return r, parent.Err()
 }
 
 // integrationAfterInstall retains a partial report when binary placement
@@ -326,6 +346,7 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 	profiles, err := integrationProfilesFor(ctx, target)
 	if err != nil {
 		r.add("profile", "failed", err.Error(), "", true)
+		r.markTimedOut(err)
 		return
 	}
 	for _, profile := range profiles {
@@ -333,12 +354,20 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 		r.profile(ctx, profile, shellsetup.Block(shellsetup.Source(shell, helper)), home, check)
 	}
 	for _, c := range r.Checks[checksAt:] {
-		if c.Cause == causeShimsUnsupported {
+		if c.Cause == causeShimsUnsupported || c.TimedOut {
 			continue
 		}
 		if c.Status != "ready" && c.Status != "not_required" {
 			return
 		}
+	}
+	if shim.Active && (shell == "bash" || shell == "zsh" || shell == "fish") {
+		sc := shimProbeContext{shell: shell, target: target, home: home, check: check, shimDir: shim.Dir, helpers: helpers, profiles: profiles, state: &settings.shim}
+		if !r.reconcileProviders(ctx, sc) {
+			return
+		}
+		r.add("fresh_shell", "ready", "New terminals load camp, fest and available provider helpers.", target.Path, false)
+		return
 	}
 	probeWrap := wrap && !shim.Active
 	args := []string{"-lic", shellsetup.ProbeHelpers(shell, helpers, probeWrap)}

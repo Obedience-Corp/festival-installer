@@ -1,0 +1,407 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/Obedience-Corp/festival-installer/internal/shellsetup"
+)
+
+const (
+	providerReady        = "ready"
+	providerWrapped      = "wrapped_custom"
+	providerAbsolute     = "absolute_path"
+	providerReordered    = "reordered"
+	providerShadowed     = "shadowed"
+	providerNotInstalled = "not_installed"
+	providerUnavailable  = "shims_unavailable"
+
+	undoKeepPathOrder = "festival setup integrations --keep-path-order"
+	undoEnable        = "festival setup integrations --enable"
+	undoDisable       = "festival setup integrations --disable"
+)
+
+type shimFS struct {
+	Executable func(path string) bool
+	HasMarker  func(path string) bool
+	Resolve    func(path string) string
+}
+
+type providerState struct {
+	Own      bool
+	Status   string
+	Resolved string
+	Winner   string
+	Token    string
+}
+
+type providerFacts struct {
+	Name       string
+	Kind       string
+	Definition string
+	First      string
+	Dirs       []string
+}
+
+// classifyProvider decides in a fixed order: nothing real to wrap, a definition
+// that names an absolute provider path (it bypasses the shim even when the
+// shim resolves first), the shell's own search landing on the shim, otherwise
+// shadowed by the directory that does win.
+func classifyProvider(p providerFacts, shimDir string, fsys shimFS) providerState {
+	st := providerState{Resolved: p.First, Own: p.Kind == "function" || p.Kind == "alias"}
+	if realProviderPath(p, shimDir, fsys) == "" {
+		st.Status = providerNotInstalled
+		return st
+	}
+	if token := absoluteProviderToken(p.Definition, p.Name); token != "" {
+		st.Status, st.Token = providerAbsolute, token
+		return st
+	}
+	if p.First != "" && fsys.Resolve(filepath.Dir(p.First)) == fsys.Resolve(shimDir) {
+		st.Status = providerReady
+		if st.Own {
+			st.Status = providerWrapped
+		}
+		return st
+	}
+	st.Status = providerShadowed
+	if p.First != "" {
+		st.Winner = filepath.Dir(p.First)
+	}
+	return st
+}
+
+func realProviderPath(p providerFacts, shimDir string, fsys shimFS) string {
+	shim := fsys.Resolve(shimDir)
+	for _, dir := range p.Dirs {
+		if !filepath.IsAbs(dir) || fsys.Resolve(dir) == shim {
+			continue
+		}
+		candidate := filepath.Join(dir, p.Name)
+		if fsys.Executable(candidate) && !fsys.HasMarker(candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func absoluteProviderToken(definition, name string) string {
+	re := regexp.MustCompile(`(^|[\s='"(;&|])((?:/|~/|\$HOME/|\$\{HOME\}/)[^\s'"();&|]*/` + regexp.QuoteMeta(name) + `)($|[\s'");&|])`)
+	if m := re.FindStringSubmatch(definition); m != nil {
+		return m[2]
+	}
+	return ""
+}
+
+func namesAbsoluteProvider(definition, name string) bool {
+	return absoluteProviderToken(definition, name) != ""
+}
+
+func osShimFS() shimFS {
+	return shimFS{
+		Executable: func(path string) bool {
+			info, err := os.Stat(path)
+			return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+		},
+		HasMarker: hasShimMarker,
+		Resolve:   resolvePath,
+	}
+}
+
+// hasShimMarker recognises a shim only by its first two lines, as obey writes them.
+func hasShimMarker(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	head, _ := io.ReadAll(io.LimitReader(f, 512))
+	lines := strings.SplitN(string(head), "\n", 3)
+	return len(lines) >= 2 && strings.HasPrefix(lines[0], "#!") && strings.HasPrefix(lines[1], shimMarkerPrefix)
+}
+
+func shadowCandidates(dir, home string) []string {
+	out := []string{dir}
+	if home != "" && strings.HasPrefix(dir, home+"/") {
+		rel := strings.TrimPrefix(dir, home)
+		out = append(out, "$HOME"+rel, "${HOME}"+rel, "~"+rel)
+	}
+	return out
+}
+
+// findShadowLine returns the 1-based number of the first non-comment line at or
+// after byte offset from that names dir. It never returns the line's text,
+// which can hold a token.
+func findShadowLine(text string, from int, dir, home string) int {
+	if dir == "" {
+		return 0
+	}
+	candidates := shadowCandidates(dir, home)
+	offset := 0
+	for i, line := range strings.SplitAfter(text, "\n") {
+		start := offset
+		offset += len(line)
+		if start < from {
+			continue
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		for _, c := range candidates {
+			if strings.Contains(trimmed, c) {
+				return i + 1
+			}
+		}
+	}
+	return 0
+}
+
+type shimProbeContext struct {
+	shell      string
+	target     integrationShellTarget
+	home       string
+	check      bool
+	shimDir    string
+	helpers    []string
+	profiles   []string
+	state      *shimState
+	unwritable []string
+}
+
+func (sc shimProbeContext) writableProfiles() []string {
+	if sc.state.KeepPathOrder || sc.state.blocked != "" {
+		return nil
+	}
+	var out []string
+	for _, p := range sc.profiles {
+		if !slices.Contains(sc.state.Declined, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (sc *shimProbeContext) decline(path string) {
+	sc.state.Written = removeString(sc.state.Written, path)
+	sc.state.Declined = addUnique(sc.state.Declined, path)
+}
+
+func (sc *shimProbeContext) skip(path, why string) {
+	sc.unwritable = append(sc.unwritable, path+" ("+why+")")
+}
+
+const probeTimeoutMessage = "The shell did not finish starting in time (15 seconds for a repair, 6 seconds for a check), so Festival could not check which command a typed claude, codex or grok runs. Check slow startup files, then repair setup."
+
+// probeModes lists the shell starts the provider probe runs. Bash reads
+// .bashrc alone in a non-login terminal, while a login shell's file usually
+// sources .bashrc and then re-runs the helper, so a line in .bashrc that
+// shadows the shim is only visible to the non-login start.
+func probeModes(shell string) []string {
+	if shell == "bash" {
+		return []string{"-lic", "-ic"}
+	}
+	return []string{"-lic"}
+}
+
+func (r *IntegrationReport) probeProviders(ctx context.Context, sc shimProbeContext) (map[string]providerState, bool) {
+	var merged map[string]providerState
+	for _, mode := range probeModes(sc.shell) {
+		states, ok := r.probeProvidersOnce(ctx, sc, mode)
+		if !ok {
+			return nil, false
+		}
+		merged = mergeProbeStates(merged, states)
+	}
+	return merged, true
+}
+
+// mergeProbeStates keeps the first start's result unless a later start shows
+// the provider shadowed, which is what a person typing in that shell gets.
+func mergeProbeStates(merged, next map[string]providerState) map[string]providerState {
+	if merged == nil {
+		return next
+	}
+	for name, st := range next {
+		if st.Status == providerShadowed && merged[name].Status != providerShadowed {
+			merged[name] = st
+		}
+	}
+	return merged
+}
+
+func (r *IntegrationReport) probeProvidersOnce(ctx context.Context, sc shimProbeContext, mode string) (map[string]providerState, bool) {
+	nonce, err := shellsetup.NewProbeNonce()
+	if err != nil {
+		r.add("fresh_shell", "failed", err.Error(), sc.target.Path, true)
+		return nil, false
+	}
+	script := shellsetup.ProbeShims(sc.shell, sc.helpers, providerNames, nonce)
+	out, err := shellsetup.RunProbe(ctx, sc.target.Path, mode, script)
+	if errors.Is(err, context.DeadlineExceeded) {
+		r.add("fresh_shell", "failed", probeTimeoutMessage, sc.target.Path, true)
+		r.markTimedOut(err)
+		return nil, false
+	}
+	parsed := shellsetup.ParseProbe(out, nonce)
+	if err != nil || !parsed.Ready {
+		r.add("fresh_shell", "failed", "The shell did not load the expected helpers. Check terminal startup errors, then repair setup.", sc.target.Path, true)
+		return nil, false
+	}
+	states := map[string]providerState{}
+	fsys := osShimFS()
+	for _, name := range providerNames {
+		p := parsed.Providers[name]
+		states[name] = classifyProvider(providerFacts{Name: name, Kind: p.Kind, Definition: p.Definition, First: p.First, Dirs: parsed.SearchDirs}, sc.shimDir, fsys)
+	}
+	return states, true
+}
+
+// writeShimBlocks appends or moves the shim block in each profile. A damaged
+// block is a decline and a read-only or unwritable profile is skipped; neither
+// fails the repair. Only cancellation stops it.
+func (r *IntegrationReport) writeShimBlocks(ctx context.Context, sc *shimProbeContext, targets []string) ([]string, error) {
+	var written []string
+	block := shellsetup.ShimBlock(sc.shell, sc.shimDir)
+	for _, path := range targets {
+		f, err := shellsetup.Read(path)
+		if err != nil {
+			sc.skip(path, err.Error())
+			continue
+		}
+		next, err := shellsetup.EnsureMarkedAtEnd(string(f.Data), shellsetup.ShimBegin, shellsetup.ShimEnd, block)
+		if err != nil {
+			sc.decline(path)
+			continue
+		}
+		if next != string(f.Data) {
+			if f.Exists && f.Mode.Perm()&0o200 == 0 {
+				sc.skip(path, "it is read-only")
+				continue
+			}
+			if _, err := f.Write(ctx, []byte(next), filepath.Join(sc.home, "backups", "integration")); err != nil {
+				if ctx.Err() != nil {
+					return written, ctx.Err()
+				}
+				sc.skip(path, err.Error())
+				continue
+			}
+			written = append(written, path)
+			r.Changed = true
+		}
+		sc.state.Written = addUnique(sc.state.Written, path)
+	}
+	return written, nil
+}
+
+// blocksNeedWriting is the read-only twin of writeShimBlocks used by --check.
+func (r *IntegrationReport) blocksNeedWriting(sc *shimProbeContext, targets []string) bool {
+	block := shellsetup.ShimBlock(sc.shell, sc.shimDir)
+	for _, path := range targets {
+		f, err := shellsetup.Read(path)
+		if err != nil {
+			continue
+		}
+		next, err := shellsetup.EnsureMarkedAtEnd(string(f.Data), shellsetup.ShimBegin, shellsetup.ShimEnd, block)
+		if err != nil || next == string(f.Data) {
+			continue
+		}
+		if f.Exists && f.Mode.Perm()&0o200 == 0 {
+			sc.skip(path, "it is read-only")
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func collectShadowEvidence(before map[string]providerState, targets []string) map[string]shadowEvidence {
+	home, _ := os.UserHomeDir()
+	found := map[string]shadowEvidence{}
+	for _, path := range targets {
+		f, err := shellsetup.Read(path)
+		if err != nil || !f.Exists {
+			continue
+		}
+		text := string(f.Data)
+		_, from, _ := shellsetup.MarkedSpan(text, shellsetup.Begin, shellsetup.End)
+		if from < 0 {
+			from = 0
+		}
+		for _, name := range providerNames {
+			st := before[name]
+			if st.Status != providerShadowed {
+				continue
+			}
+			if _, done := found[name]; done {
+				continue
+			}
+			if line := findShadowLine(text, from, st.Winner, home); line > 0 {
+				found[name] = shadowEvidence{File: path, Line: line, Dir: st.Winner}
+			}
+		}
+	}
+	return found
+}
+
+// reconcileProviders probes once, writes or moves the shim block when a
+// provider resolves ahead of the shim, probes again after a write, and adds
+// one provider_wrapper check per provider.
+func (r *IntegrationReport) reconcileProviders(ctx context.Context, sc shimProbeContext) bool {
+	before, ok := r.probeProviders(ctx, sc)
+	if !ok {
+		return false
+	}
+	after := before
+	var written []string
+	evidence := map[string]shadowEvidence{}
+	wouldFix := false
+	if shadowedCount(before) > 0 {
+		targets := sc.writableProfiles()
+		switch {
+		case sc.check:
+			wouldFix = r.blocksNeedWriting(&sc, targets)
+		case len(targets) > 0:
+			evidence = collectShadowEvidence(before, targets)
+			var err error
+			if written, err = r.writeShimBlocks(ctx, &sc, targets); err != nil {
+				r.add("profile", "failed", err.Error(), "", true)
+				return false
+			}
+			if len(written) > 0 {
+				if after, ok = r.probeProviders(ctx, sc); !ok {
+					return false
+				}
+			}
+		}
+	}
+	rep := providerReport{Shell: sc.shell, ShellPath: sc.target.Path, Written: written, Evidence: evidence, WouldFix: wouldFix, Unwritable: sc.unwritable, KeepOrder: sc.state.KeepPathOrder}
+	if len(sc.profiles) > 0 {
+		rep.Profile = sc.profiles[0]
+	}
+	if w := sc.writableProfiles(); len(w) > 0 {
+		rep.Profile = w[0]
+	} else if !sc.state.KeepPathOrder && len(sc.state.Declined) > 0 {
+		rep.Declined = sc.state.Declined[0]
+	}
+	for _, c := range providerChecksFor(rep, before, after) {
+		r.addProvider(c, c.Status == providerShadowed && c.Repairable)
+	}
+	return true
+}
+
+func shadowedCount(states map[string]providerState) int {
+	n := 0
+	for _, st := range states {
+		if st.Status == providerShadowed {
+			n++
+		}
+	}
+	return n
+}

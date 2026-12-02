@@ -16,9 +16,10 @@ const (
 	causeShellInit        = "shell_init"
 	shimsDirName          = "shims"
 	shimsSchemaVersion    = 1
+	shimMarkerPrefix      = "# obey-wrap-shim"
 )
 
-var providerNames = []string{"claude", "codex", "grok"}
+var providerNames = shellsetup.ProviderNames
 
 type shimsOutcome int
 
@@ -118,6 +119,9 @@ func (r *IntegrationReport) planShims(ctx context.Context, home, obeyPath string
 	if err != nil {
 		r.add("shims", "failed", "Provider shims could not be checked or written: "+err.Error(), dir, true)
 		r.markTimedOut(err)
+		if check {
+			return shimPlan{Dir: dir, Active: true}, true
+		}
 		return shimPlan{}, false
 	}
 	switch run.Outcome {

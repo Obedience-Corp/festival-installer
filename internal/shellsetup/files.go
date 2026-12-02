@@ -14,33 +14,52 @@ import (
 const Begin = "# >>> festival shell integration >>>"
 const End = "# <<< festival shell integration <<<"
 
+const ShimBegin = "# >>> festival provider shims >>>"
+const ShimEnd = "# <<< festival provider shims <<<"
+
+func findMarked(original, begin, end string) (int, int, error) {
+	start, stop, offset := -1, -1, 0
+	for _, line := range strings.SplitAfter(original, "\n") {
+		switch strings.TrimSpace(line) {
+		case begin:
+			if start >= 0 || stop >= 0 {
+				return -1, -1, fmt.Errorf("duplicate or out-of-order markers for the %q block", begin)
+			}
+			start = offset
+		case end:
+			if start < 0 || stop >= 0 {
+				return -1, -1, fmt.Errorf("unmatched end marker for the %q block", begin)
+			}
+			stop = offset + len(line)
+		}
+		offset += len(line)
+	}
+	if start >= 0 && stop < 0 {
+		return -1, -1, fmt.Errorf("unmatched begin marker for the %q block", begin)
+	}
+	return start, stop, nil
+}
+
+// MarkedSpan returns the byte range of the marked block, or -1, -1 when it is absent.
+func MarkedSpan(original, begin, end string) (int, int, error) {
+	return findMarked(original, begin, end)
+}
+
 // Merge preserves every byte outside the single owned block. An incomplete or
 // duplicate marker is a conflict, not permission to rewrite a user's profile.
 // An empty block removes the owned section.
 func Merge(original, block string) (string, error) {
-	lines := strings.SplitAfter(original, "\n")
-	start, end, offset := -1, -1, 0
-	for _, line := range lines {
-		marker := strings.TrimSpace(line)
-		switch marker {
-		case Begin:
-			if start >= 0 || end >= 0 {
-				return "", fmt.Errorf("duplicate or out-of-order Festival markers")
-			}
-			start = offset
-		case End:
-			if start < 0 || end >= 0 {
-				return "", fmt.Errorf("unmatched Festival end marker")
-			}
-			end = offset + len(line)
-		}
-		offset += len(line)
-	}
-	if start >= 0 && end < 0 {
-		return "", fmt.Errorf("unmatched Festival begin marker")
+	return MergeMarked(original, Begin, End, block)
+}
+
+// MergeMarked is Merge for the block between begin and end.
+func MergeMarked(original, begin, end, block string) (string, error) {
+	start, stop, err := findMarked(original, begin, end)
+	if err != nil {
+		return "", err
 	}
 	if start >= 0 {
-		return original[:start] + block + original[end:], nil
+		return original[:start] + block + original[stop:], nil
 	}
 	if block == "" {
 		return original, nil
@@ -51,9 +70,37 @@ func Merge(original, block string) (string, error) {
 	return original + block, nil
 }
 
-func Block(snippet string) string {
-	return Begin + "\n# Managed by Festival setup.\n" + strings.TrimRight(snippet, "\n") + "\n" + End + "\n"
+// MarkedAtEnd reports whether the marked block exists and only whitespace follows it.
+func MarkedAtEnd(original, begin, end string) (present, atEnd bool, err error) {
+	start, stop, err := findMarked(original, begin, end)
+	if err != nil || start < 0 {
+		return false, false, err
+	}
+	return true, strings.TrimSpace(original[stop:]) == "", nil
 }
+
+// EnsureMarkedAtEnd leaves the marked block as the last lines of the file,
+// moving it there when other lines follow it. Every other byte is kept.
+func EnsureMarkedAtEnd(original, begin, end, block string) (string, error) {
+	present, atEnd, err := MarkedAtEnd(original, begin, end)
+	if err != nil {
+		return "", err
+	}
+	if present && !atEnd {
+		original, err = MergeMarked(original, begin, end, "")
+		if err != nil {
+			return "", err
+		}
+	}
+	return MergeMarked(original, begin, end, block)
+}
+
+// Marked wraps snippet in the begin and end markers.
+func Marked(begin, end, snippet string) string {
+	return begin + "\n# Managed by Festival setup.\n" + strings.TrimRight(snippet, "\n") + "\n" + end + "\n"
+}
+
+func Block(snippet string) string { return Marked(Begin, End, snippet) }
 
 // File is a snapshot used for an optimistic write under the setup lock. RC
 // symlinks remain symlinks: replacement targets their resolved regular file.

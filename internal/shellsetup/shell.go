@@ -1,6 +1,8 @@
 package shellsetup
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -156,4 +158,155 @@ func ProviderConflicts(output string) []string {
 		}
 	}
 	return conflicts
+}
+
+var ProviderNames = []string{"claude", "codex", "grok"}
+
+const probeTokenPrefix = "FESTIVAL_PROBE_"
+
+// ProbeShims prints what each provider name resolves to without running it:
+// every provider name is an argument to type, whence, command, typeset, alias
+// or functions, never a command word. Each line carries the per-run nonce.
+func ProbeShims(shell string, helpers, providers []string, nonce string) string {
+	var b strings.Builder
+	p := probeTokenPrefix + nonce
+	for _, name := range helpers {
+		if shell == "fish" {
+			fmt.Fprintf(&b, "functions -q %s; or exit 21\n", name)
+			continue
+		}
+		fmt.Fprintf(&b, "typeset -f %s >/dev/null || exit 21\n", name)
+	}
+	for _, name := range providers {
+		switch shell {
+		case "fish":
+			fmt.Fprintf(&b, "printf '\\n%s_KIND:%s:%%s\\n' (type -t %s 2>/dev/null)\n", p, name, name)
+			fmt.Fprintf(&b, "printf '\\n%s_FIRST:%s:%%s\\n' (command -s %s 2>/dev/null)\n", p, name, name)
+			fmt.Fprintf(&b, "printf '\\n%s_DEF:%s:%%s\\n' (string join ' ' (functions %s 2>/dev/null) | string sub -l 1024)\n", p, name, name)
+		default:
+			kind, first := "type -t "+name, "type -P "+name
+			if shell == "zsh" {
+				kind, first = "whence -w "+name, "whence -p "+name
+			}
+			fmt.Fprintf(&b, "printf '\\n%s_KIND:%s:%%s\\n' \"$(%s 2>/dev/null)\"\n", p, name, kind)
+			fmt.Fprintf(&b, "printf '\\n%s_FIRST:%s:%%s\\n' \"$(%s 2>/dev/null)\"\n", p, name, first)
+			fmt.Fprintf(&b, "printf '\\n%s_DEF:%s:%%s\\n' \"$( { typeset -f %s; alias %s; } 2>/dev/null | tr '\\n\\r' '  ' | head -c 1024 )\"\n", p, name, name, name)
+		}
+	}
+	if shell == "fish" {
+		fmt.Fprintf(&b, "printf '\\n%s_SEARCH:%%s\\n' (string join : $PATH)\n", p)
+	} else {
+		fmt.Fprintf(&b, "printf '\\n%s_SEARCH:%%s\\n' \"$PATH\"\n", p)
+	}
+	b.WriteString("printf '\\nFESTIVAL_INTEGRATION_READY\\n'\n")
+	return b.String()
+}
+
+type ProbedProvider struct {
+	Kind       string
+	First      string
+	Definition string
+}
+
+type ProbeResult struct {
+	Providers  map[string]ProbedProvider
+	SearchDirs []string
+	Ready      bool
+}
+
+func NewProbeNonce() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("probe token: %w", err)
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
+// NormalizeKind maps the shells' spellings (zsh "claude: function", bash and
+// fish "function") to function, alias or "" for anything else.
+func NormalizeKind(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.HasSuffix(raw, "function"):
+		return "function"
+	case strings.HasSuffix(raw, "alias"):
+		return "alias"
+	}
+	return ""
+}
+
+func validAbsPath(value string) bool {
+	if !filepath.IsAbs(value) {
+		return false
+	}
+	for _, r := range value {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// ParseProbe reads only lines carrying this run's nonce, keeps the first value
+// of each field, and drops resolved paths that are not clean absolute paths.
+func ParseProbe(out, nonce string) ProbeResult {
+	res := ProbeResult{Providers: map[string]ProbedProvider{}}
+	prefix := probeTokenPrefix + nonce + "_"
+	seen := map[string]bool{}
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == "FESTIVAL_INTEGRATION_READY" {
+			res.Ready = true
+			continue
+		}
+		rest, ok := strings.CutPrefix(line, prefix)
+		if !ok {
+			continue
+		}
+		field, value, ok := strings.Cut(rest, ":")
+		if !ok {
+			continue
+		}
+		if field == "SEARCH" {
+			if !seen["SEARCH"] {
+				seen["SEARCH"] = true
+				res.SearchDirs = searchDirs(value)
+			}
+			continue
+		}
+		name, text, ok := strings.Cut(value, ":")
+		if !ok || (field != "KIND" && field != "FIRST" && field != "DEF") || seen[field+":"+name] {
+			continue
+		}
+		seen[field+":"+name] = true
+		res.Providers[name] = parsedField(res.Providers[name], field, text)
+	}
+	return res
+}
+
+func searchDirs(value string) []string {
+	var dirs []string
+	for _, dir := range strings.Split(value, ":") {
+		if validAbsPath(dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+func parsedField(p ProbedProvider, field, text string) ProbedProvider {
+	switch field {
+	case "KIND":
+		p.Kind = NormalizeKind(text)
+	case "FIRST":
+		if validAbsPath(text) {
+			p.First = text
+		}
+	case "DEF":
+		if len(text) > 1024 {
+			text = text[:1024]
+		}
+		p.Definition = text
+	}
+	return p
 }

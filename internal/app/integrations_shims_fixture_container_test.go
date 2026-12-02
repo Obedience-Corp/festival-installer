@@ -26,6 +26,7 @@ const (
 	shimObeyEnsureFails
 	shimObeyFutureSchema
 	shimObeyShellInitFails
+	shimObeyCheckHangs
 )
 
 type shimFixture struct {
@@ -206,6 +207,8 @@ func (f *shimFixture) setObey(mode shimObeyMode) {
 	case shimObeyShellInitFails:
 		ensure, check = "\texit 1", "\texit 1"
 		extra = "'wrap shell-init '*) exit 1 ;;"
+	case shimObeyCheckHangs:
+		check = "\tsleep 60"
 	}
 	script := strings.NewReplacer("__ENSURE__", ensure, "__CHECK__", check, "__EXTRA__", extra).Replace(shimObeyScript)
 	script = strings.NewReplacer(
