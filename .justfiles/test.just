@@ -76,9 +76,9 @@ shell-integration-container-proof:
         for s in bash zsh fish; do names+=("$t/$s"); done
     done
     for want in "${names[@]}"; do
-        printf '%s\n' "$out" | grep -q -e "--- PASS: $want" || { echo "$want did not run and pass" >&2; exit 1; }
+        grep -q -e "--- PASS: $want" <<<"$out" || { echo "$want did not run and pass" >&2; exit 1; }
     done
-    if printf '%s\n' "$out" | grep -q -e '--- SKIP: \(TestZsh\|TestAppTool\|TestShimBlock\|TestProbeShims\)'; then echo "a proof test skipped" >&2; exit 1; fi
+    if grep -q -e '--- SKIP: \(TestZsh\|TestAppTool\|TestShimBlock\|TestProbeShims\)' <<<"$out"; then echo "a proof test skipped" >&2; exit 1; fi
 
 # Verify setup preserves custom launchers while distinguishing broken startup.
 integration-reconcile-container-proof docker_context="":
@@ -159,6 +159,11 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsArithmeticAboveMainBlock/zsh
         TestIntegrationShimsUncheckedStartRunsFirstNextTime/bash
         TestIntegrationShimsOldObeyHangingCheckIsTagged/bash
+        TestIntegrationShimsBridgeOwnDeadlineIsTagged/bash
+        TestIntegrationShimsTerminalInputOwnDeadlineIsTagged/bash
+        TestIntegrationShimsReprobeTimeoutSaysWhatWasChecked/bash
+        TestIntegrationShimsLongFunctionShadowedGetsBlock/bash
+        TestIntegrationShimsLongFunctionShadowedGetsBlock/zsh
         TestIntegrationShimsApplyHangingProbeIsBounded/bash
         TestIntegrationShimsSlowLoginStartGivesPartialCheck/bash
         TestIntegrationShimsBashNonLoginOnlyDefinitions/absolute_alias
@@ -179,9 +184,9 @@ integration-reconcile-container-proof docker_context="":
         done
     done
     for want in "${names[@]}"; do
-        printf '%s\n' "$out" | grep -q -e "--- PASS: $want" || { echo "$want did not run and pass" >&2; exit 1; }
+        grep -q -e "--- PASS: $want" <<<"$out" || { echo "$want did not run and pass" >&2; exit 1; }
     done
-    if printf '%s\n' "$out" | grep -q -e '--- SKIP: TestIntegrationShims'; then echo "a proof test skipped" >&2; exit 1; fi
+    if grep -q -e '--- SKIP: TestIntegrationShims' <<<"$out"; then echo "a proof test skipped" >&2; exit 1; fi
 
 # Run the integration repair against a real Linux obey binary (build it from the obey tree that has `wrap shims`).
 integration-real-obey-container-proof obey_binary:
@@ -192,8 +197,8 @@ integration-real-obey-container-proof obey_binary:
     CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/integration-real-obey.test ./internal/app
     out="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/integration-real-obey.test:/proof:ro" -v {{quote(obey_binary)}}:/tools/obey:ro -e FESTIVAL_PROOF_OBEY=/tools/obey alpine:3.21 sh -c 'apk add --no-cache bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run ^TestIntegrationRealObey"' 2>&1)" || { printf '%s\n' "$out"; exit 1; }
     printf '%s\n' "$out"
-    for s in bash zsh fish; do printf '%s\n' "$out" | grep -q -e "--- PASS: TestIntegrationRealObeyEnsuresAndRemovesShims/$s" || { echo "real obey proof did not run for $s" >&2; exit 1; }; done
-    if printf '%s\n' "$out" | grep -q -e '--- SKIP: TestIntegrationRealObey'; then echo "the real obey proof skipped" >&2; exit 1; fi
+    for s in bash zsh fish; do grep -q -e "--- PASS: TestIntegrationRealObeyEnsuresAndRemovesShims/$s" <<<"$out" || { echo "real obey proof did not run for $s" >&2; exit 1; }; done
+    if grep -q -e '--- SKIP: TestIntegrationRealObey' <<<"$out"; then echo "the real obey proof skipped" >&2; exit 1; fi
 
 # Run the shell and reconcile proofs with bash 3.2.57, the shell macOS ships.
 bash32-container-proof:
@@ -206,9 +211,9 @@ bash32-container-proof:
     out="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -e FESTIVAL_EXPECT_BASH=3.2.57 -v "$PWD/bin/bash32-shell.test:/shell.test:ro" -v "$PWD/bin/bash32-app.test:/app.test:ro" festival-installer-bash32:local sh -c 'useradd -m probe 2>/dev/null || true; su probe -s /bin/sh -c "PATH=/opt/bash32/bin:/usr/bin:/bin /shell.test -test.v -test.run \"TestBashVersionIs32|TestShimBlock|TestProbeShims\" && PATH=/opt/bash32/bin:/usr/bin:/bin /app.test -test.v -test.run \"TestBashVersionIs32|TestIntegrationShims.*/bash\""' 2>&1)" || { printf '%s\n' "$out"; exit 1; }
     printf '%s\n' "$out"
     for want in TestBashVersionIs32 TestShimBlockWinsOverLaterPathLine/bash TestShimBlockIsInteractiveOnly/bash TestProbeShimsResolvesWithoutRunningProviders/bash TestIntegrationShimsProviderStatuses/bash TestIntegrationShimsReorderWritesBlockAtEnd/bash TestIntegrationShimsReorderMovesBlockPastLaterLines/bash TestIntegrationShimsDisableRemovesEverything/bash TestIntegrationShimsKeepPathOrder/bash; do
-        printf '%s\n' "$out" | grep -q -e "--- PASS: $want" || { echo "$want did not run and pass" >&2; exit 1; }
+        grep -q -e "--- PASS: $want" <<<"$out" || { echo "$want did not run and pass" >&2; exit 1; }
     done
-    if printf '%s\n' "$out" | grep -q -e '--- SKIP: \(TestBashVersionIs32\|TestShimBlock\|TestProbeShims\|TestIntegrationShims\)'; then echo "a bash 3.2 proof skipped" >&2; exit 1; fi
+    if grep -q -e '--- SKIP: \(TestBashVersionIs32\|TestShimBlock\|TestProbeShims\|TestIntegrationShims\)' <<<"$out"; then echo "a bash 3.2 proof skipped" >&2; exit 1; fi
 
 # Prove sudo/root cannot mutate provider hooks or remove the Obey receipt/binary, and that uninstall removes provider shims.
 uninstall-root-container-proof:
@@ -218,13 +223,13 @@ uninstall-root-container-proof:
     CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/uninstall-root.test ./internal/cli
     root="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/uninstall-root.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache git >/dev/null && /proof -test.v -test.run "^TestUninstallObeyRootPreservesReceiptBinaryAndHooks$"' 2>&1)" || { printf '%s\n' "$root"; exit 1; }
     printf '%s\n' "$root"
-    printf '%s\n' "$root" | grep -q -e '--- PASS: TestUninstallObeyRootPreservesReceiptBinaryAndHooks' || { echo "TestUninstallObeyRootPreservesReceiptBinaryAndHooks did not run and pass" >&2; exit 1; }
+    grep -q -e '--- PASS: TestUninstallObeyRootPreservesReceiptBinaryAndHooks' <<<"$root" || { echo "TestUninstallObeyRootPreservesReceiptBinaryAndHooks did not run and pass" >&2; exit 1; }
     user="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/uninstall-root.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache git bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run ^TestUninstallObeyRemovesProviderShims$"' 2>&1)" || { printf '%s\n' "$user"; exit 1; }
     printf '%s\n' "$user"
     for want in TestUninstallObeyRemovesProviderShims/obey_removed TestUninstallObeyRemovesProviderShims/another_obey_remains_on_PATH TestUninstallObeyRemovesProviderShims/that_obey_cannot_write_shims TestUninstallObeyRemovesProviderShims; do
-        printf '%s\n' "$user" | grep -q -e "--- PASS: $want" || { echo "$want did not run and pass" >&2; exit 1; }
+        grep -q -e "--- PASS: $want" <<<"$user" || { echo "$want did not run and pass" >&2; exit 1; }
     done
-    if printf '%s\n' "$user" | grep -q -e '--- SKIP: TestUninstallObeyRemovesProviderShims'; then echo "a proof test skipped" >&2; exit 1; fi
+    if grep -q -e '--- SKIP: TestUninstallObeyRemovesProviderShims' <<<"$user"; then echo "a proof test skipped" >&2; exit 1; fi
 
 # Prove Festival App resolution, download, journal and swap inside a Linux container.
 app-container-proof:

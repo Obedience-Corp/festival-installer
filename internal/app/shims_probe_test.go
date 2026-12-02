@@ -80,6 +80,7 @@ func TestClassifyProvider(t *testing.T) {
 		{"function built from a variable", providerFacts{Name: "claude", Kind: "function", Definition: `claude () { "$CLAUDE_BIN" "$@"; }`, First: "/h/shims/claude", Dirs: dirs}, base, providerAbsolute, "", true},
 		{"zsh alias to the bare name", providerFacts{Name: "claude", Kind: "alias", Definition: `claude='claude --model x'`, First: "/h/shims/claude", Dirs: dirs}, base, providerWrapped, "", true},
 		{"definition longer than the probe reads", providerFacts{Name: "claude", Kind: "function", Truncated: true, Definition: `claude () { local a=1; `, First: "/h/shims/claude", Dirs: dirs}, base, providerUnclassified, "", true},
+		{"long definition but shadowed: shadowing is decided first", providerFacts{Name: "claude", Kind: "function", Truncated: true, Definition: `claude () { local a=1; `, First: "/h/late/claude", Dirs: []string{"/h/late", "/h/shims", "/h/real"}}, base, providerShadowed, "/h/late", true},
 		{"fish function calling command", providerFacts{Name: "claude", Kind: "function", Definition: `# Defined in config.fish function claude  command claude $argv;  end`, First: "/h/shims/claude", Dirs: dirs}, base, providerWrapped, "", true},
 	}
 	for _, tc := range cases {

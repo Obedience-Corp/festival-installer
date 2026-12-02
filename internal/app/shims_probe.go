@@ -67,6 +67,13 @@ func classifyProvider(p providerFacts, shimDir string, fsys shimFS) providerStat
 		st.Status = providerNotInstalled
 		return st
 	}
+	if p.First == "" || fsys.Resolve(filepath.Dir(p.First)) != fsys.Resolve(shimDir) {
+		st.Status = providerShadowed
+		if p.First != "" {
+			st.Winner = filepath.Dir(p.First)
+		}
+		return st
+	}
 	if st.Own && p.Truncated {
 		st.Status = providerUnclassified
 		return st
@@ -75,16 +82,9 @@ func classifyProvider(p providerFacts, shimDir string, fsys shimFS) providerStat
 		st.Status, st.Token = providerAbsolute, otherCommand(p.Definition, p.Kind, p.Name)
 		return st
 	}
-	if p.First != "" && fsys.Resolve(filepath.Dir(p.First)) == fsys.Resolve(shimDir) {
-		st.Status = providerReady
-		if st.Own {
-			st.Status = providerWrapped
-		}
-		return st
-	}
-	st.Status = providerShadowed
-	if p.First != "" {
-		st.Winner = filepath.Dir(p.First)
+	st.Status = providerReady
+	if st.Own {
+		st.Status = providerWrapped
 	}
 	return st
 }
@@ -461,6 +461,7 @@ func (r *IntegrationReport) reconcileProviders(ctx, phase context.Context, sc sh
 		r.recordDeclines(sc)
 	}
 	before, partial, outcome := r.probeProviders(phase, sc)
+	unverifiedMove := false
 	if outcome != probeDone {
 		r.providersNotChecked(sc, outcome)
 		return false
@@ -491,7 +492,7 @@ func (r *IntegrationReport) reconcileProviders(ctx, phase context.Context, sc sh
 				if outcome == probeDone {
 					after, partial = verified, morePartial
 				} else {
-					after, partial = assumeMoved(before), true
+					after, partial, unverifiedMove = assumeMoved(before), true, true
 				}
 			}
 		}
@@ -509,7 +510,11 @@ func (r *IntegrationReport) reconcileProviders(ctx, phase context.Context, sc sh
 	for _, c := range providerChecksFor(rep, before, after) {
 		if partial {
 			c.TimedOut = true
-			c.Message = strings.TrimSuffix(c.Message, ".") + partialNote(sc.state.UncheckedStart) + "."
+			note := partialNote(sc.state.UncheckedStart)
+			if unverifiedMove {
+				note = " (Festival moved its line but ran out of time before checking the result)"
+			}
+			c.Message = strings.TrimSuffix(c.Message, ".") + note + "."
 		}
 		r.addProvider(c, c.Status == providerShadowed && c.Repairable)
 	}

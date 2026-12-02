@@ -585,8 +585,16 @@ func reconcileBridge(ctx context.Context, r *IntegrationReport, check bool) {
 		}
 		return ready, true
 	}
+	if _, ok := current(); !ok && endedByTime(ctx, err) {
+		r.addTimedOut("bridge", path, timedOutMessage)
+		return
+	}
 	if _, ok := current(); !ok && !check {
 		if _, err := shellsetup.Run(ctx, path, "bridge", "install", "all", "--scope", "user"); err != nil {
+			if endedByTime(ctx, err) {
+				r.addTimedOut("bridge", path, timedOutMessage)
+				return
+			}
 			r.add("bridge", "failed", "Provider hook setup failed: "+err.Error(), path, true)
 			return
 		}
@@ -594,6 +602,10 @@ func reconcileBridge(ctx context.Context, r *IntegrationReport, check bool) {
 		status, err = read()
 	}
 	ready, ok := current()
+	if !ok && endedByTime(ctx, err) {
+		r.addTimedOut("bridge", path, timedOutMessage)
+		return
+	}
 	if !ok {
 		r.add("bridge", "stale", "Provider hooks need setup or repair.", path, true)
 		return
