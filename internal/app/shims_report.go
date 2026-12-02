@@ -87,6 +87,9 @@ func baseMessage(shell, name string, st providerState) string {
 	case providerAbsolute:
 		return fmt.Sprintf("Your own %s command in %s runs %s directly, so Festival cannot wrap it. To start it under obey: obey wrap %s.", name, shell, st.Token, name)
 	case providerUnclassified:
+		if !st.Truncated {
+			return fmt.Sprintf("Your own %s command in %s names %s, but not as a command Festival recognises, so Festival cannot tell whether it starts under obey. To start it under obey: obey wrap %s.", name, shell, name, name)
+		}
 		return fmt.Sprintf("Your own %s command in %s is longer than Festival reads (64 KiB), so Festival cannot tell whether it starts under obey. To start it under obey: obey wrap %s.", name, shell, name)
 	case providerNotInstalled:
 		return fmt.Sprintf("%s is not installed on this machine. Festival wraps it once it is.", name)

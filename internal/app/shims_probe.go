@@ -41,6 +41,8 @@ type providerState struct {
 	Resolved string
 	Winner   string
 	Token    string
+	// Truncated: unclassified because the definition is longer than the probe reads.
+	Truncated bool
 }
 
 type providerFacts struct {
@@ -75,12 +77,18 @@ func classifyProvider(p providerFacts, shimDir string, fsys shimFS) providerStat
 		return st
 	}
 	if st.Own && p.Truncated {
-		st.Status = providerUnclassified
+		st.Status, st.Truncated = providerUnclassified, true
 		return st
 	}
-	if st.Own && !invokesName(p.Definition, p.Name) {
-		st.Status, st.Token = providerAbsolute, otherCommand(p.Definition, p.Kind, p.Name)
-		return st
+	if st.Own {
+		switch definitionInvocation(p.Definition, p.Name) {
+		case invocationNone:
+			st.Status, st.Token = providerAbsolute, otherCommand(p.Definition, p.Kind, p.Name)
+			return st
+		case invocationUnknown:
+			st.Status = providerUnclassified
+			return st
+		}
 	}
 	st.Status = providerReady
 	if st.Own {
@@ -111,32 +119,11 @@ func absoluteProviderToken(definition, name string) string {
 	return ""
 }
 
-// definitionBody drops the parts of a printed definition that name the
-// definition itself (a function header, `alias name=`, fish's --wraps and
-// --description options), leaving what it runs.
-func definitionBody(definition, name string) string {
-	q := regexp.QuoteMeta(name)
-	body := regexp.MustCompile(`^.*?\bfunction\s+`+q+`\b`).ReplaceAllString(definition, "")
-	body = regexp.MustCompile(`\s--?[A-Za-z][\w-]*(=('[^']*'|"[^"]*"|\S+))?(\s+('[^']*'|"[^"]*"))?`).ReplaceAllString(" "+body, " ")
-	body = regexp.MustCompile(`^\s*(function\s+)?`+q+`\s*\(\)`).ReplaceAllString(body, "")
-	return regexp.MustCompile(`^\s*(alias\s+)?`+q+`=`).ReplaceAllString(body, "")
-}
-
-// invokesName reports whether the person's definition runs the bare name, so
-// the shell's PATH search, and with it the shim, is what finally runs.
-func invokesName(definition, name string) bool {
-	re := regexp.MustCompile(`(^|[\s;&|({'"])((command|builtin|exec)\s+)?` + regexp.QuoteMeta(name) + `($|[\s;&|)'"])`)
-	return re.MatchString(definitionBody(definition, name))
-}
-
 // otherCommand names the first command word of a definition that does not
 // run the bare name, for the message; it is never run.
 func otherCommand(definition, _, name string) string {
-	for _, field := range strings.Fields(definitionBody(definition, name)) {
-		word := strings.Trim(field, `'"{};`)
-		if word != "" {
-			return word
-		}
+	if word := firstCommandWord(definition, name); word != "" {
+		return word
 	}
 	return "another command"
 }

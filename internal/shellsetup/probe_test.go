@@ -80,3 +80,11 @@ func TestParseProbeMarksTruncatedDefinition(t *testing.T) {
 		t.Fatalf("codex truncated=%v len=%d", c.Truncated, len(c.Definition))
 	}
 }
+
+func TestParseProbeRestoresDefinitionLineBreaks(t *testing.T) {
+	p := probeTokenPrefix + "n_"
+	got := ParseProbe(p+"DEF:claude:claude () {"+DefinitionLineBreak+"\techo hi"+DefinitionLineBreak+"\tcommand claude \"$@\""+DefinitionLineBreak+"}\nFESTIVAL_INTEGRATION_READY\n", "n")
+	if c := got.Providers["claude"]; c.Definition != "claude () {\n\techo hi\n\tcommand claude \"$@\"\n}" {
+		t.Fatalf("definition %q", c.Definition)
+	}
+}

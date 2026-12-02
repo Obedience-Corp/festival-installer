@@ -79,7 +79,7 @@ shell) and asks what each name resolves to, without running it. Each provider
 gets one `provider_wrapper` check:
 
 - `ready`: the shim runs first. `wrapped_custom`: your own alias or function
-  runs and ends at the shim.
+  runs the provider name as a command, so it reaches the shim.
 - `absolute_path`: your definition runs a path or another command directly,
   so Festival cannot wrap it; `obey wrap <name>` still works.
 - `reordered`: a later PATH line put another directory first, so the repair
@@ -88,10 +88,26 @@ gets one `provider_wrapper` check:
   The message names the file and line number, never the line's text.
 - `shadowed`: something still runs first (a login file or hook that runs
   later, or you removed the block or chose to keep your PATH order).
-- `not_installed`, `unclassified` (a definition longer than 64 KiB), and
-  `shims_unavailable` (this obey cannot write shims, or the install path holds
-  a character the shims cannot carry, such as an apostrophe; Festival keeps its
-  shell functions).
+- `not_installed`, `unclassified` (a definition longer than 64 KiB, or one
+  that names the provider but not as a command Festival recognises; it does
+  not make the report not ready), and `shims_unavailable` (this obey cannot
+  write shims, or the install path holds a character the shims cannot carry,
+  such as an apostrophe; Festival keeps its shell functions).
+
+Festival reads your alias or function as text and never runs it. It reports
+`wrapped_custom` only when one command in it runs the bare name: at the start
+of the definition or after `;`, `&&`, `||`, a line break, `{`, or a keyword
+such as `then`, `do`, `else` (fish `and`, `or`, `not`, `begin`), optionally
+after `VAR=value`, `command`, `exec`, `env`, or zsh `noglob`/`nocorrect`;
+quoted (`"claude"`) or escaped (`\claude`) names count. The shim wraps only
+when the terminal is on stdin, stdout and stderr, so a provider command in a
+pipeline, with a redirection, run in the background, inside `$(...)`,
+backticks, fish `(...)` or a subshell does not count. Nor does the name as an
+argument (`echo claude is disabled`, `open -a claude`), inside a quoted
+string, in a comment, after `command -v`, `builtin`, `sudo` or a `PATH=`
+prefix, or in a case pattern. Any of those, a here-document or an unclosed
+quote in the definition gives `unclassified`. A definition that never names
+the provider is `absolute_path`.
 
 `festival setup integrations --keep-path-order` removes the provider block and
 remembers the choice; `--disable` removes everything Festival added, including
@@ -114,8 +130,9 @@ its block). Festival does not create it; Festival's own backups are under
 `<FESTIVAL_HOME>/backups/integration`.
 
 Limits: a hook that changes PATH only when a prompt is drawn is not seen by the
-probe; `absolute_path` is a text match on the definition, never run; zsh is
-probed as a login shell, which is what macOS terminals start.
+probe; `absolute_path` and `wrapped_custom` are read from the definition's
+text, never run; zsh is probed as a login shell, which is what macOS
+terminals start.
 
 ## App-managed toolchains and prerequisites
 

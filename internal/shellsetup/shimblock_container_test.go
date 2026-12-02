@@ -181,8 +181,8 @@ func TestProbeShimsResolvesWithoutRunningProviders(t *testing.T) {
 					t.Fatalf("%s: %+v, want kind %q first %q", name, p, kind, filepath.Join(f.shim, name))
 				}
 			}
-			if !strings.Contains(res.Providers["claude"].Definition, "command claude") {
-				t.Fatalf("claude definition %q", res.Providers["claude"].Definition)
+			if def := res.Providers["claude"].Definition; !strings.Contains(def, "command claude") || !strings.Contains(def, "\n") || strings.Contains(def, DefinitionLineBreak) {
+				t.Fatalf("claude definition lost its line breaks or its command: %q", def)
 			}
 			if len(res.SearchDirs) == 0 || res.SearchDirs[0] != f.shim {
 				t.Fatalf("search dirs %q", res.SearchDirs)

@@ -182,7 +182,7 @@ func ProbeShims(shell string, helpers, providers []string, nonce string) string 
 		case "fish":
 			fmt.Fprintf(&b, "printf '\\n%s_KIND:%s:%%s\\n' (type -t %s 2>/dev/null)\n", p, name, name)
 			fmt.Fprintf(&b, "printf '\\n%s_FIRST:%s:%%s\\n' (command -s %s 2>/dev/null)\n", p, name, name)
-			fmt.Fprintf(&b, "printf '\\n%s_DEF:%s:%%s\\n' (string join ' ' (functions %s 2>/dev/null) | string sub -l %d)\n", p, name, name, DefinitionLimit+1)
+			fmt.Fprintf(&b, "printf '\\n%s_DEF:%s:%%s\\n' (string join \\x1f (functions %s 2>/dev/null) | string sub -l %d)\n", p, name, name, DefinitionLimit+1)
 		default:
 			kind, first := "type -t "+name, "type -P "+name
 			if shell == "zsh" {
@@ -190,7 +190,7 @@ func ProbeShims(shell string, helpers, providers []string, nonce string) string 
 			}
 			fmt.Fprintf(&b, "printf '\\n%s_KIND:%s:%%s\\n' \"$(%s 2>/dev/null)\"\n", p, name, kind)
 			fmt.Fprintf(&b, "printf '\\n%s_FIRST:%s:%%s\\n' \"$(%s 2>/dev/null)\"\n", p, name, first)
-			fmt.Fprintf(&b, "printf '\\n%s_DEF:%s:%%s\\n' \"$( { typeset -f %s; alias %s; } 2>/dev/null | tr '\\n\\r' '  ' | head -c %d )\"\n", p, name, name, name, DefinitionLimit+1)
+			fmt.Fprintf(&b, "printf '\\n%s_DEF:%s:%%s\\n' \"$( { typeset -f %s; alias %s; } 2>/dev/null | tr '\\n\\r' '\\037 ' | head -c %d )\"\n", p, name, name, name, DefinitionLimit+1)
 		}
 	}
 	if shell == "fish" {
@@ -205,6 +205,11 @@ func ProbeShims(shell string, helpers, providers []string, nonce string) string 
 // DefinitionLimit is how much of a person's function or alias text the probe
 // reads; a longer definition is marked Truncated, never classified from a cut.
 const DefinitionLimit = 64 << 10
+
+// DefinitionLineBreak stands for a line break in a probed definition, which
+// must travel on one output line; ParseProbe turns it back into "\n" so the
+// definition's command boundaries survive.
+const DefinitionLineBreak = "\x1f"
 
 type ProbedProvider struct {
 	Kind       string
@@ -311,7 +316,7 @@ func parsedField(p ProbedProvider, field, text string) ProbedProvider {
 		if len(text) > DefinitionLimit {
 			text, p.Truncated = text[:DefinitionLimit], true
 		}
-		p.Definition = text
+		p.Definition = strings.ReplaceAll(text, DefinitionLineBreak, "\n")
 	}
 	return p
 }

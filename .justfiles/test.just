@@ -136,6 +136,12 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsLegacyPathShellStarts/obey_absent
         TestIntegrationShimsDefinitionsThatBypassTheShim/legacy_local_alias_only
         TestIntegrationShimsDefinitionsThatBypassTheShim/alias_runs_npx
+        TestIntegrationShimsOwnDefinitionCommandPosition/mention_alias
+        TestIntegrationShimsOwnDefinitionCommandPosition/mention_function
+        TestIntegrationShimsOwnDefinitionCommandPosition/argument
+        TestIntegrationShimsOwnDefinitionCommandPosition/pipeline
+        TestIntegrationShimsOwnDefinitionCommandPosition/two_lines
+        TestIntegrationShimsOwnDefinitionCommandPosition/assignment
         TestIntegrationsFreshRepairAndOptOut
         TestIntegrationsPreserveCustomProviderAndReportConflict
     )
@@ -222,7 +228,7 @@ bash32-container-proof:
     CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/bash32-app.test ./internal/app
     out="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -e FESTIVAL_EXPECT_BASH=3.2.57 -v "$PWD/bin/bash32-shell.test:/shell.test:ro" -v "$PWD/bin/bash32-app.test:/app.test:ro" festival-installer-bash32:local sh -c 'useradd -m probe 2>/dev/null || true; su probe -s /bin/sh -c "PATH=/opt/bash32/bin:/usr/bin:/bin /shell.test -test.v -test.run \"TestBashVersionIs32|TestShimBlock|TestProbeShims\" && PATH=/opt/bash32/bin:/usr/bin:/bin /app.test -test.v -test.run \"TestBashVersionIs32|TestIntegrationShims.*/bash\""' 2>&1)" || { printf '%s\n' "$out"; exit 1; }
     printf '%s\n' "$out"
-    for want in TestBashVersionIs32 TestShimBlockWinsOverLaterPathLine/bash TestShimBlockIsInteractiveOnly/bash TestProbeShimsResolvesWithoutRunningProviders/bash TestIntegrationShimsProviderStatuses/bash TestIntegrationShimsReorderWritesBlockAtEnd/bash TestIntegrationShimsReorderMovesBlockPastLaterLines/bash TestIntegrationShimsDisableRemovesEverything/bash TestIntegrationShimsKeepPathOrder/bash; do
+    for want in TestBashVersionIs32 TestShimBlockWinsOverLaterPathLine/bash TestShimBlockIsInteractiveOnly/bash TestProbeShimsResolvesWithoutRunningProviders/bash TestIntegrationShimsProviderStatuses/bash TestIntegrationShimsReorderWritesBlockAtEnd/bash TestIntegrationShimsReorderMovesBlockPastLaterLines/bash TestIntegrationShimsDisableRemovesEverything/bash TestIntegrationShimsKeepPathOrder/bash TestIntegrationShimsOwnDefinitionCommandPosition/bash/mention_function TestIntegrationShimsOwnDefinitionCommandPosition/bash/two_lines; do
         grep -q -e "--- PASS: $want" <<<"$out" || { echo "$want did not run and pass" >&2; exit 1; }
     done
     if grep -q -e '--- SKIP: \(TestBashVersionIs32\|TestShimBlock\|TestProbeShims\|TestIntegrationShims\)' <<<"$out"; then echo "a bash 3.2 proof skipped" >&2; exit 1; fi
