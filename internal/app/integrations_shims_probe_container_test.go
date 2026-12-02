@@ -369,6 +369,9 @@ func fileStamp(t *testing.T, path string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if info.IsDir() {
+		return "directory|" + info.ModTime().String()
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

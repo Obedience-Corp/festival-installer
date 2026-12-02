@@ -92,7 +92,7 @@ func newIntegrationsCommand() *cobra.Command {
 				for _, check := range report.Checks {
 					// Hook repair is independent of removing terminal startup
 					// blocks. Keep reporting it, but do not fail the opt-out.
-					if check.ID == "bridge" {
+					if check.ID == "bridge" || check.ID == "shims" && check.Status == "removed" || check.ID == "profile" && check.Status == "unmatched" {
 						continue
 					}
 					if check.Status != "ready" && check.Status != "not_required" && check.Status != "disabled" {
@@ -108,6 +108,7 @@ func newIntegrationsCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.Check, "check", false, "inspect without changing configuration")
 	cmd.Flags().BoolVar(&opts.Disable, "disable", false, "remove owned startup blocks and remember the opt-out")
 	cmd.Flags().BoolVar(&opts.Enable, "enable", false, "enable automatic integration after an opt-out")
+	cmd.Flags().BoolVar(&opts.KeepPathOrder, "keep-path-order", false, "remove Festival's provider PATH line from your startup files and keep your own PATH order (undo with --enable)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit a structured readiness report")
 	return cmd
 }

@@ -69,15 +69,15 @@ func (s shimState) empty() bool {
 func readShimState(path string) (shellsetup.File, shimState, error) {
 	f, err := shellsetup.Read(path)
 	if err != nil {
-		return f, shimState{}, err
+		return f, shimState{}, fmt.Errorf("read provider shim state %s: %w", path, err)
 	}
 	var st shimState
 	if f.Exists {
 		if err := json.Unmarshal(f.Data, &st); err != nil {
-			return f, shimState{}, fmt.Errorf("read provider shim state: %w", err)
+			return f, shimState{}, fmt.Errorf("read provider shim state %s: %w", path, err)
 		}
 		if st.SchemaVersion != shimStateSchemaVersion {
-			return f, shimState{}, fmt.Errorf("provider shim state has schema_version %d, this installer reads %d", st.SchemaVersion, shimStateSchemaVersion)
+			return f, shimState{}, fmt.Errorf("provider shim state %s has schema_version %d, this installer reads %d", path, st.SchemaVersion, shimStateSchemaVersion)
 		}
 	}
 	return f, st, nil

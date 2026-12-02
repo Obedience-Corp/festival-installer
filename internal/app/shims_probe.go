@@ -354,6 +354,11 @@ func collectShadowEvidence(before map[string]providerState, targets []string) ma
 // provider resolves ahead of the shim, probes again after a write, and adds
 // one provider_wrapper check per provider.
 func (r *IntegrationReport) reconcileProviders(ctx context.Context, sc shimProbeContext) bool {
+	if sc.state.KeepPathOrder {
+		r.removeShimBlocks(ctx, sc.state, sc.profiles, sc.home, sc.check)
+	} else {
+		r.recordDeclines(sc)
+	}
 	before, ok := r.probeProviders(ctx, sc)
 	if !ok {
 		return false
@@ -363,6 +368,11 @@ func (r *IntegrationReport) reconcileProviders(ctx context.Context, sc shimProbe
 	evidence := map[string]shadowEvidence{}
 	wouldFix := false
 	if shadowedCount(before) > 0 {
+		if sc.state.blocked != "" {
+			for _, path := range sc.profiles {
+				sc.skip(path, "Festival's record of its provider PATH line could not be read")
+			}
+		}
 		targets := sc.writableProfiles()
 		switch {
 		case sc.check:
@@ -387,8 +397,9 @@ func (r *IntegrationReport) reconcileProviders(ctx context.Context, sc shimProbe
 	}
 	if w := sc.writableProfiles(); len(w) > 0 {
 		rep.Profile = w[0]
-	} else if !sc.state.KeepPathOrder && len(sc.state.Declined) > 0 {
-		rep.Declined = sc.state.Declined[0]
+	}
+	if !sc.state.KeepPathOrder {
+		rep.Declined = firstDeclined(sc)
 	}
 	for _, c := range providerChecksFor(rep, before, after) {
 		r.addProvider(c, c.Status == providerShadowed && c.Repairable)
@@ -404,4 +415,34 @@ func shadowedCount(states map[string]providerState) int {
 		}
 	}
 	return n
+}
+
+func firstDeclined(sc shimProbeContext) string {
+	for _, path := range sc.profiles {
+		if slices.Contains(sc.state.Declined, path) {
+			return path
+		}
+	}
+	return ""
+}
+
+// recordDeclines turns a profile the installer wrote a shim block into, and
+// whose block is now gone or damaged, into a decline. Only the person's edit
+// removes a block the installer recorded: every removal by the installer also
+// clears the profile from Written.
+func (r *IntegrationReport) recordDeclines(sc shimProbeContext) {
+	for _, path := range sc.profiles {
+		if !slices.Contains(sc.state.Written, path) {
+			continue
+		}
+		f, err := shellsetup.Read(path)
+		if err != nil {
+			continue
+		}
+		present, _, err := shellsetup.MarkedAtEnd(string(f.Data), shellsetup.ShimBegin, shellsetup.ShimEnd)
+		if err == nil && present {
+			continue
+		}
+		sc.decline(path)
+	}
 }

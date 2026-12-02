@@ -45,10 +45,11 @@ type IntegrationReport struct {
 }
 
 type IntegrationOptions struct {
-	Shell   string
-	Check   bool
-	Disable bool
-	Enable  bool
+	Shell         string
+	Check         bool
+	Disable       bool
+	Enable        bool
+	KeepPathOrder bool
 }
 
 type integrationSettings struct {
@@ -75,8 +76,8 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 	if err := ctx.Err(); err != nil {
 		return r, err
 	}
-	if opts.Check && (opts.Enable || opts.Disable) || opts.Enable && opts.Disable {
-		return r, fmt.Errorf("check, enable and disable options conflict")
+	if opts.Check && (opts.Enable || opts.Disable || opts.KeepPathOrder) || opts.Enable && opts.Disable || opts.KeepPathOrder && (opts.Enable || opts.Disable) {
+		return r, fmt.Errorf("check, enable, disable and keep-path-order options conflict")
 	}
 	// Never run user startup files or provider hook installers as root, including
 	// health checks. sudo -E may retain a user's HOME and otherwise change ownership.
@@ -130,6 +131,15 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 	}
 	settings.shim = shim
 	if opts.Enable {
+		settings.shim.Declined, settings.shim.KeepPathOrder = nil, false
+	}
+	if opts.KeepPathOrder {
+		if settings.shim.blocked != "" {
+			return r, fmt.Errorf("cannot record --keep-path-order: %s", settings.shim.blocked)
+		}
+		settings.shim.KeepPathOrder = true
+	}
+	if opts.Enable {
 		settings.Disabled = false
 	}
 	if opts.Disable {
@@ -158,6 +168,8 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 		for _, path := range settings.Files {
 			r.profile(ctx, path, "", home, opts.Check)
 		}
+		r.removeShimBlocks(ctx, &settings.shim, settings.Files, home, opts.Check)
+		r.removeShimDir(ctx, home, obeyPathForShimRemoval(ctx), opts.Check)
 		if shellErr != nil && !opts.Disable {
 			r.add("shell", "unavailable", shellErr.Error(), "", true)
 		}
@@ -259,13 +271,14 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 	shell := target.Name
 	origin, _ := DetectSuite(ctx)
 	var paths, snippets, helpers []string
-	wrap := runtime.GOOS != "windows" && shell != "powershell" && shell != "pwsh"
+	wrap := providerWrapEligible(runtime.GOOS, shell)
 	var shim shimPlan
+	obeyGone := false
 	for _, tool := range []string{"camp", "fest", "obey"} {
 		path, _, err := resolveToolFrom(ctx, tool, origin)
 		if err != nil && tool == "obey" {
 			r.add("wrapper", "not_required", "Install Obey to enable provider control.", "", false)
-			wrap = false
+			wrap, obeyGone = false, true
 			continue
 		}
 		if err != nil {
@@ -311,6 +324,12 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 		}
 		snippets = append(snippets, out)
 	}
+	if providerWrapEligible(runtime.GOOS, shell) && (obeyGone || shim.Unavailable != "") {
+		if profiles, err := integrationProfilesFor(ctx, target); err == nil {
+			r.removeShimBlocks(ctx, &settings.shim, profiles, home, check)
+		}
+		r.removeShimDir(ctx, home, "", check)
+	}
 	if len(snippets) == 0 && !shim.Active {
 		for _, profile := range settings.Files {
 			r.profile(ctx, profile, "", home, check)
@@ -354,7 +373,7 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 		r.profile(ctx, profile, shellsetup.Block(shellsetup.Source(shell, helper)), home, check)
 	}
 	for _, c := range r.Checks[checksAt:] {
-		if c.Cause == causeShimsUnsupported || c.TimedOut {
+		if c.Cause == causeShimsUnsupported || c.TimedOut || c.ID == "shims" && c.Status == "removed" || c.ID == "profile" && c.Status == "unmatched" {
 			continue
 		}
 		if c.Status != "ready" && c.Status != "not_required" {
