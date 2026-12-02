@@ -126,6 +126,10 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsOldObeyAfterShimsRemovesThem
         TestIntegrationShimsObeyGoneRemovesShimsAndBlock
         TestIntegrationShimsNeverTouchDaemonOrHooks
+        TestIntegrationShimsLongFunction/wrapped_4k
+        TestIntegrationShimsLongFunction/absolute_4k
+        TestIntegrationShimsLongFunction/over_limit
+        TestIntegrationShimsStateFollowsDisk
         TestIntegrationShimsLegacyPathShellStarts/old_unowned
         TestIntegrationShimsLegacyPathShellStarts/old_owned
         TestIntegrationShimsLegacyPathShellStarts/obey_absent
@@ -151,6 +155,10 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/terminal_input
         TestIntegrationShimsCancelledContextNeverRemoves/bash
         TestIntegrationShimsPhaseEndsMidProbe/bash
+        TestIntegrationShimsArithmeticAboveMainBlock/bash
+        TestIntegrationShimsArithmeticAboveMainBlock/zsh
+        TestIntegrationShimsUncheckedStartRunsFirstNextTime/bash
+        TestIntegrationShimsOldObeyHangingCheckIsTagged/bash
         TestIntegrationShimsApplyHangingProbeIsBounded/bash
         TestIntegrationShimsSlowLoginStartGivesPartialCheck/bash
         TestIntegrationShimsBashNonLoginOnlyDefinitions/absolute_alias

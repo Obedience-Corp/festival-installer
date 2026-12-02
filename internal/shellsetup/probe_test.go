@@ -68,3 +68,15 @@ func TestPrintShimBlock(t *testing.T) {
 	}
 	fmt.Print(ShimBlock(shell, os.Getenv("FESTIVAL_BLOCK_PRINT_DIR")))
 }
+
+func TestParseProbeMarksTruncatedDefinition(t *testing.T) {
+	p := probeTokenPrefix + "n_"
+	long := strings.Repeat("x", DefinitionLimit+1)
+	got := ParseProbe(p+"DEF:claude:"+long+"\n"+p+"DEF:codex:"+strings.Repeat("y", DefinitionLimit)+"\nFESTIVAL_INTEGRATION_READY\n", "n")
+	if c := got.Providers["claude"]; !c.Truncated || len(c.Definition) != DefinitionLimit {
+		t.Fatalf("claude truncated=%v len=%d", c.Truncated, len(c.Definition))
+	}
+	if c := got.Providers["codex"]; c.Truncated || len(c.Definition) != DefinitionLimit {
+		t.Fatalf("codex truncated=%v len=%d", c.Truncated, len(c.Definition))
+	}
+}

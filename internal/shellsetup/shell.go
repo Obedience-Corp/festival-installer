@@ -182,7 +182,7 @@ func ProbeShims(shell string, helpers, providers []string, nonce string) string 
 		case "fish":
 			fmt.Fprintf(&b, "printf '\\n%s_KIND:%s:%%s\\n' (type -t %s 2>/dev/null)\n", p, name, name)
 			fmt.Fprintf(&b, "printf '\\n%s_FIRST:%s:%%s\\n' (command -s %s 2>/dev/null)\n", p, name, name)
-			fmt.Fprintf(&b, "printf '\\n%s_DEF:%s:%%s\\n' (string join ' ' (functions %s 2>/dev/null) | string sub -l 1024)\n", p, name, name)
+			fmt.Fprintf(&b, "printf '\\n%s_DEF:%s:%%s\\n' (string join ' ' (functions %s 2>/dev/null) | string sub -l %d)\n", p, name, name, DefinitionLimit+1)
 		default:
 			kind, first := "type -t "+name, "type -P "+name
 			if shell == "zsh" {
@@ -190,7 +190,7 @@ func ProbeShims(shell string, helpers, providers []string, nonce string) string 
 			}
 			fmt.Fprintf(&b, "printf '\\n%s_KIND:%s:%%s\\n' \"$(%s 2>/dev/null)\"\n", p, name, kind)
 			fmt.Fprintf(&b, "printf '\\n%s_FIRST:%s:%%s\\n' \"$(%s 2>/dev/null)\"\n", p, name, first)
-			fmt.Fprintf(&b, "printf '\\n%s_DEF:%s:%%s\\n' \"$( { typeset -f %s; alias %s; } 2>/dev/null | tr '\\n\\r' '  ' | head -c 1024 )\"\n", p, name, name, name)
+			fmt.Fprintf(&b, "printf '\\n%s_DEF:%s:%%s\\n' \"$( { typeset -f %s; alias %s; } 2>/dev/null | tr '\\n\\r' '  ' | head -c %d )\"\n", p, name, name, name, DefinitionLimit+1)
 		}
 	}
 	if shell == "fish" {
@@ -202,10 +202,15 @@ func ProbeShims(shell string, helpers, providers []string, nonce string) string 
 	return b.String()
 }
 
+// DefinitionLimit is how much of a person's function or alias text the probe
+// reads; a longer definition is marked Truncated, never classified from a cut.
+const DefinitionLimit = 64 << 10
+
 type ProbedProvider struct {
 	Kind       string
 	First      string
 	Definition string
+	Truncated  bool
 }
 
 type ProbeResult struct {
@@ -303,8 +308,8 @@ func parsedField(p ProbedProvider, field, text string) ProbedProvider {
 			p.First = text
 		}
 	case "DEF":
-		if len(text) > 1024 {
-			text = text[:1024]
+		if len(text) > DefinitionLimit {
+			text, p.Truncated = text[:DefinitionLimit], true
 		}
 		p.Definition = text
 	}

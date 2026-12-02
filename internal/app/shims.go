@@ -57,6 +57,9 @@ type shimPlan struct {
 	Dir         string
 	Active      bool
 	Unavailable string
+	// Unknown: the --check call to obey ran out of time, so whether this
+	// obey writes shims, and so which helper text is right, is not known.
+	Unknown bool
 }
 
 func (p shimPlan) activeDir() string {
@@ -137,7 +140,7 @@ func (r *IntegrationReport) planShims(ctx context.Context, home, obeyPath string
 	if err != nil {
 		r.addTimedOut("shims", dir, timedOutMessage)
 		if check {
-			return shimPlan{Dir: dir, Active: true}, true
+			return shimPlan{Dir: dir, Active: true, Unknown: true}, true
 		}
 		return shimPlan{}, false
 	}

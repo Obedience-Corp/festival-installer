@@ -21,6 +21,7 @@ const (
 	providerShadowed     = "shadowed"
 	providerNotInstalled = "not_installed"
 	providerUnavailable  = "shims_unavailable"
+	providerUnclassified = "unclassified"
 
 	undoKeepPathOrder = "festival setup integrations --keep-path-order"
 	undoEnable        = "festival setup integrations --enable"
@@ -46,6 +47,7 @@ type providerFacts struct {
 	Name       string
 	Kind       string
 	Definition string
+	Truncated  bool
 	First      string
 	Dirs       []string
 }
@@ -63,6 +65,10 @@ func classifyProvider(p providerFacts, shimDir string, fsys shimFS) providerStat
 	}
 	if real == "" {
 		st.Status = providerNotInstalled
+		return st
+	}
+	if st.Own && p.Truncated {
+		st.Status = providerUnclassified
 		return st
 	}
 	if st.Own && !invokesName(p.Definition, p.Name) {
@@ -234,7 +240,7 @@ func (sc *shimProbeContext) skip(path, why string) {
 	sc.unwritable = append(sc.unwritable, path+" ("+why+")")
 }
 
-const probeTimeoutMessage = "The shell did not finish starting in time (15 seconds for a repair, 6 seconds for a check), so Festival could not check which command a typed claude, codex or grok runs. Check slow startup files, then repair setup."
+const probeTimeoutMessage = "The shell did not finish starting in the time Festival allows its provider check (15 seconds in all for a repair, about 5 seconds for a check), so Festival could not check which command a typed claude, codex or grok runs. Nothing here is known to be broken; the next repair checks it again."
 
 // probeModes lists the shell starts the provider probe runs, the one the
 // platform's terminals use first. Bash reads .bashrc alone in a non-login
@@ -267,17 +273,45 @@ var beforeProbeStart = func(string) {}
 // showed is returned as partial.
 func (r *IntegrationReport) probeProviders(ctx context.Context, sc shimProbeContext) (map[string]providerState, bool, probeOutcome) {
 	var merged map[string]providerState
-	for _, mode := range probeModes(runtime.GOOS, sc.shell) {
+	modes := orderedModes(probeModes(runtime.GOOS, sc.shell), sc.state.UncheckedStart)
+	for i, mode := range modes {
 		states, outcome := probeProvidersOnce(ctx, sc, mode)
 		switch {
 		case outcome == probeTimedOut && merged != nil:
+			sc.state.UncheckedStart = mode
 			return merged, true, probeDone
 		case outcome != probeDone:
 			return nil, false, outcome
 		}
 		merged = mergeProbeStates(merged, states)
+		if i == len(modes)-1 && len(modes) > 1 {
+			sc.state.UncheckedStart = ""
+		}
 	}
 	return merged, false, probeDone
+}
+
+// orderedModes puts the start a previous run could not finish first, so a
+// slow login or non-login start is not left unchecked run after run.
+func orderedModes(modes []string, unchecked string) []string {
+	if unchecked == "" || len(modes) < 2 || modes[0] == unchecked || !slices.Contains(modes, unchecked) {
+		return modes
+	}
+	out := []string{unchecked}
+	for _, m := range modes {
+		if m != unchecked {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// partialNote says which kind of terminal a partial bash result covers.
+func partialNote(unchecked string) string {
+	if unchecked == "-lic" {
+		return " (checked in non-login terminals only)"
+	}
+	return " (checked in login terminals only)"
 }
 
 // mergeProbeStates keeps, per provider, the worse of the two starts' results
@@ -322,7 +356,7 @@ func probeProvidersOnce(ctx context.Context, sc shimProbeContext, mode string) (
 	fsys := osShimFS()
 	for _, name := range providerNames {
 		p := parsed.Providers[name]
-		states[name] = classifyProvider(providerFacts{Name: name, Kind: p.Kind, Definition: p.Definition, First: p.First, Dirs: parsed.SearchDirs}, sc.shimDir, fsys)
+		states[name] = classifyProvider(providerFacts{Name: name, Kind: p.Kind, Definition: p.Definition, Truncated: p.Truncated, First: p.First, Dirs: parsed.SearchDirs}, sc.shimDir, fsys)
 	}
 	return states, probeDone
 }
@@ -339,7 +373,7 @@ func (r *IntegrationReport) writeShimBlocks(ctx context.Context, sc *shimProbeCo
 			sc.skip(path, err.Error())
 			continue
 		}
-		next, err := shellsetup.EnsureMarkedAtEnd(string(f.Data), shellsetup.ShimBegin, shellsetup.ShimEnd, block)
+		next, err := shellsetup.EnsureShimAtEnd(string(f.Data), isFishProfile(path), block)
 		if err != nil {
 			sc.decline(path)
 			continue
@@ -372,7 +406,7 @@ func (r *IntegrationReport) blocksNeedWriting(sc *shimProbeContext, targets []st
 		if err != nil {
 			continue
 		}
-		next, err := shellsetup.EnsureMarkedAtEnd(string(f.Data), shellsetup.ShimBegin, shellsetup.ShimEnd, block)
+		next, err := shellsetup.EnsureShimAtEnd(string(f.Data), isFishProfile(path), block)
 		if err != nil || next == string(f.Data) {
 			continue
 		}
@@ -455,7 +489,7 @@ func (r *IntegrationReport) reconcileProviders(ctx, phase context.Context, sc sh
 			if len(written) > 0 {
 				verified, morePartial, outcome := r.probeProviders(phase, sc)
 				if outcome == probeDone {
-					after, partial = verified, partial || morePartial
+					after, partial = verified, morePartial
 				} else {
 					after, partial = assumeMoved(before), true
 				}
@@ -473,7 +507,10 @@ func (r *IntegrationReport) reconcileProviders(ctx, phase context.Context, sc sh
 		rep.Declined = firstDeclined(sc)
 	}
 	for _, c := range providerChecksFor(rep, before, after) {
-		c.TimedOut = partial
+		if partial {
+			c.TimedOut = true
+			c.Message = strings.TrimSuffix(c.Message, ".") + partialNote(sc.state.UncheckedStart) + "."
+		}
 		r.addProvider(c, c.Status == providerShadowed && c.Repairable)
 	}
 	return true
@@ -539,11 +576,20 @@ func (r *IntegrationReport) recordDeclines(sc shimProbeContext) {
 		if err != nil {
 			continue
 		}
-		present, _, err := shellsetup.MarkedAtEnd(string(f.Data), shellsetup.ShimBegin, shellsetup.ShimEnd)
+		present, _, err := shellsetup.ShimAtEnd(string(f.Data), isFishProfile(path))
 		if err == nil && present {
 			continue
 		}
 		sc.decline(path)
+	}
+	for _, path := range sc.profiles {
+		f, err := shellsetup.Read(path)
+		if err != nil || slices.Contains(sc.state.Written, path) || slices.Contains(sc.state.Declined, path) {
+			continue
+		}
+		if present, _, err := shellsetup.ShimAtEnd(string(f.Data), isFishProfile(path)); err == nil && present {
+			sc.state.Written = addUnique(sc.state.Written, path)
+		}
 	}
 }
 
@@ -560,4 +606,7 @@ func expandHome(path string) string {
 	return path
 }
 
-var probeRank = map[string]int{providerNotInstalled: 0, providerReady: 1, providerWrapped: 2, providerShadowed: 3, providerAbsolute: 4}
+var probeRank = map[string]int{providerNotInstalled: 0, providerReady: 1, providerWrapped: 2, providerUnclassified: 3, providerShadowed: 4, providerAbsolute: 5}
+
+// isFishProfile tells a fish startup file, which has no here-documents.
+func isFishProfile(path string) bool { return filepath.Base(path) == "config.fish" }

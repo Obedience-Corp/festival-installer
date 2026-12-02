@@ -36,7 +36,7 @@ func (r *IntegrationReport) removeShimBlocks(ctx context.Context, st *shimState,
 			r.add("profile", "failed", err.Error(), path, true)
 			continue
 		}
-		next, err := shellsetup.MergeMarked(string(f.Data), shellsetup.ShimBegin, shellsetup.ShimEnd, "")
+		next, err := shellsetup.MergeShim(string(f.Data), isFishProfile(path), "")
 		if err != nil {
 			r.addProvider(IntegrationCheck{ID: "profile", Status: "unmatched", Message: err.Error() + " in this startup file, so Festival left it untouched.", Path: path}, false)
 			st.Written = removeString(st.Written, path)

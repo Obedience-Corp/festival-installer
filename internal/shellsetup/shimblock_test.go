@@ -76,10 +76,10 @@ func TestMarkersInsideHeredocAreRefused(t *testing.T) {
 		"cat <<-\"END\"\n" + block + "\tEND\n",
 		"x=1; cat << EOF | wc -l\n" + block + "EOF\n",
 	} {
-		if _, err := EnsureMarkedAtEnd(text, ShimBegin, ShimEnd, block); err == nil || !strings.Contains(err.Error(), "here-document") {
+		if _, err := EnsureShimAtEnd(text, false, block); err == nil || !strings.Contains(err.Error(), "here-document") {
 			t.Fatalf("markers inside a here-document were taken for the block: %q %v", text, err)
 		}
-		if _, err := MergeMarked(text, ShimBegin, ShimEnd, ""); err == nil {
+		if _, err := MergeShim(text, false, ""); err == nil {
 			t.Fatalf("removal would cut a here-document: %q", text)
 		}
 	}
@@ -89,10 +89,47 @@ func TestMarkersInsideHeredocAreRefused(t *testing.T) {
 		"echo 'a << b'\n",
 		"# cat <<EOF\n",
 		"cat <<< \"here string\"\n",
+		"ulimit -n $((1 << 16))\n",
+		"x=$((1<<16))\n",
+		"(( HISTSIZE = 1 << 20 ))\n",
+		"y=$[1 << 2]\n",
 	} {
-		got, err := EnsureMarkedAtEnd(before+block+"tail\n", ShimBegin, ShimEnd, block)
+		got, err := EnsureShimAtEnd(before+block+"tail\n", false, block)
 		if err != nil || got != before+"tail\n"+block {
 			t.Fatalf("a closed or look-alike here-document hid the block: %q -> %q %v", before, got, err)
 		}
+	}
+}
+
+func TestMainBlockIgnoresHeredocLookAlikes(t *testing.T) {
+	for _, before := range []string{
+		"ulimit -n $((1 << 16))\n",
+		"x=$((1<<16))\n",
+		"(( HISTSIZE = 1 << 20 ))\n",
+		"y=$[1 << 2]\n",
+		"echo \"a << b\"\n",
+		"# cat <<EOF\n",
+		"cat <<< here\n",
+		"cat <<'EOF'\n" + Begin + "\nEOF\n",
+	} {
+		got, err := Merge(before+Block("old")+"tail\n", Block("new"))
+		if !strings.HasPrefix(before, "cat <<'EOF'") && (err != nil || got != before+Block("new")+"tail\n") {
+			t.Fatalf("main block after %q: %q %v", before, got, err)
+		}
+	}
+}
+
+func TestShimHeredocCheckSkipsFish(t *testing.T) {
+	block := Marked(ShimBegin, ShimEnd, "line")
+	text := "printf '%s\\n' '<<EOF'\n" + block + "tail\n"
+	if _, err := EnsureShimAtEnd(text, true, block); err != nil {
+		t.Fatalf("fish file scanned for here-documents: %v", err)
+	}
+	posix := "cat <<EOF\n" + block + "EOF\n"
+	if _, err := EnsureShimAtEnd(posix, true, block); err != nil {
+		t.Fatalf("fish has no here-documents, the markers are the block: %v", err)
+	}
+	if _, err := EnsureShimAtEnd(posix, false, block); err == nil {
+		t.Fatal("POSIX here-document not refused")
 	}
 }

@@ -17,10 +17,13 @@ const End = "# <<< festival shell integration <<<"
 const ShimBegin = "# >>> festival provider shims >>>"
 const ShimEnd = "# <<< festival provider shims <<<"
 
-func findMarked(original, begin, end string) (int, int, error) {
+func findMarked(original, begin, end string, heredocs bool) (int, int, error) {
 	start, stop, offset := -1, -1, 0
 	lines := strings.SplitAfter(original, "\n")
-	inHeredoc := heredocLines(lines)
+	inHeredoc := make([]bool, len(lines))
+	if heredocs {
+		inHeredoc = heredocLines(lines)
+	}
 	for i, line := range lines {
 		if marker := strings.TrimSpace(line); inHeredoc[i] && (marker == begin || marker == end) {
 			return -1, -1, fmt.Errorf("a marker line for the %q block is inside a here-document", begin)
@@ -47,7 +50,7 @@ func findMarked(original, begin, end string) (int, int, error) {
 
 // MarkedSpan returns the byte range of the marked block, or -1, -1 when it is absent.
 func MarkedSpan(original, begin, end string) (int, int, error) {
-	return findMarked(original, begin, end)
+	return findMarked(original, begin, end, false)
 }
 
 // Merge preserves every byte outside the single owned block. An incomplete or
@@ -59,7 +62,11 @@ func Merge(original, block string) (string, error) {
 
 // MergeMarked is Merge for the block between begin and end.
 func MergeMarked(original, begin, end, block string) (string, error) {
-	start, stop, err := findMarked(original, begin, end)
+	return mergeMarked(original, begin, end, block, false)
+}
+
+func mergeMarked(original, begin, end, block string, heredocs bool) (string, error) {
+	start, stop, err := findMarked(original, begin, end, heredocs)
 	if err != nil {
 		return "", err
 	}
@@ -77,7 +84,11 @@ func MergeMarked(original, begin, end, block string) (string, error) {
 
 // MarkedAtEnd reports whether the marked block exists and only whitespace follows it.
 func MarkedAtEnd(original, begin, end string) (present, atEnd bool, err error) {
-	start, stop, err := findMarked(original, begin, end)
+	return markedAtEnd(original, begin, end, false)
+}
+
+func markedAtEnd(original, begin, end string, heredocs bool) (present, atEnd bool, err error) {
+	start, stop, err := findMarked(original, begin, end, heredocs)
 	if err != nil || start < 0 {
 		return false, false, err
 	}
@@ -87,17 +98,38 @@ func MarkedAtEnd(original, begin, end string) (present, atEnd bool, err error) {
 // EnsureMarkedAtEnd leaves the marked block as the last lines of the file,
 // moving it there when other lines follow it. Every other byte is kept.
 func EnsureMarkedAtEnd(original, begin, end, block string) (string, error) {
-	present, atEnd, err := MarkedAtEnd(original, begin, end)
+	return ensureMarkedAtEnd(original, begin, end, block, false)
+}
+
+func ensureMarkedAtEnd(original, begin, end, block string, heredocs bool) (string, error) {
+	present, atEnd, err := markedAtEnd(original, begin, end, heredocs)
 	if err != nil {
 		return "", err
 	}
 	if present && !atEnd {
-		original, err = MergeMarked(original, begin, end, "")
+		original, err = mergeMarked(original, begin, end, "", heredocs)
 		if err != nil {
 			return "", err
 		}
 	}
-	return MergeMarked(original, begin, end, block)
+	return mergeMarked(original, begin, end, block, heredocs)
+}
+
+// The shim-block forms refuse shim marker lines that sit inside a POSIX
+// here-document, which a move or removal would otherwise cut. Fish has no
+// here-documents, so its startup file is not scanned. The main block keeps
+// the plain forms, as before.
+
+func MergeShim(original string, fish bool, block string) (string, error) {
+	return mergeMarked(original, ShimBegin, ShimEnd, block, !fish)
+}
+
+func ShimAtEnd(original string, fish bool) (present, atEnd bool, err error) {
+	return markedAtEnd(original, ShimBegin, ShimEnd, !fish)
+}
+
+func EnsureShimAtEnd(original string, fish bool, block string) (string, error) {
+	return ensureMarkedAtEnd(original, ShimBegin, ShimEnd, block, !fish)
 }
 
 // Marked wraps snippet in the begin and end markers.
@@ -253,6 +285,10 @@ func heredocOpeners(line string) []heredocEnd {
 			return out
 		case strings.HasPrefix(line[i:], "<<<"):
 			i += 2
+		case strings.HasPrefix(line[i:], "$((") || strings.HasPrefix(line[i:], "(("):
+			i = skipPast(line, i, "))")
+		case strings.HasPrefix(line[i:], "$["):
+			i = skipPast(line, i, "]")
 		case c == '<' && strings.HasPrefix(line[i:], "<<"):
 			end, next := heredocWord(line[i+2:])
 			if end.word != "" {
@@ -300,4 +336,13 @@ func heredocWord(rest string) (heredocEnd, int) {
 	}
 	end.word = word.String()
 	return end, used + i
+}
+
+// skipPast returns the index of the last byte of the first close after i, or
+// the end of the line: arithmetic shifts (`$((1 << 16))`) are not openers.
+func skipPast(line string, i int, closer string) int {
+	if at := strings.Index(line[i:], closer); at >= 0 {
+		return i + at + len(closer) - 1
+	}
+	return len(line) - 1
 }

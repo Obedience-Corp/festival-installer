@@ -22,8 +22,11 @@ type shimState struct {
 	Written       []string
 	Declined      []string
 	KeepPathOrder bool
-	extra         map[string]json.RawMessage
-	blocked       string
+	// UncheckedStart is the bash start ("-ic" or "-lic") the last run could
+	// not finish; the next run probes it first.
+	UncheckedStart string
+	extra          map[string]json.RawMessage
+	blocked        string
 }
 
 func (s *shimState) UnmarshalJSON(data []byte) error {
@@ -31,7 +34,7 @@ func (s *shimState) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	known := map[string]any{"schema_version": &s.SchemaVersion, "written": &s.Written, "declined": &s.Declined, "keep_path_order": &s.KeepPathOrder}
+	known := map[string]any{"schema_version": &s.SchemaVersion, "written": &s.Written, "declined": &s.Declined, "keep_path_order": &s.KeepPathOrder, "bash_start_unchecked": &s.UncheckedStart}
 	for key, dst := range known {
 		if value, ok := raw[key]; ok {
 			if err := json.Unmarshal(value, dst); err != nil {
@@ -59,11 +62,14 @@ func (s shimState) MarshalJSON() ([]byte, error) {
 	if s.KeepPathOrder {
 		out["keep_path_order"] = true
 	}
+	if s.UncheckedStart != "" {
+		out["bash_start_unchecked"] = s.UncheckedStart
+	}
 	return json.Marshal(out)
 }
 
 func (s shimState) empty() bool {
-	return len(s.Written) == 0 && len(s.Declined) == 0 && !s.KeepPathOrder && len(s.extra) == 0
+	return len(s.Written) == 0 && len(s.Declined) == 0 && !s.KeepPathOrder && s.UncheckedStart == "" && len(s.extra) == 0
 }
 
 func readShimState(path string) (shellsetup.File, shimState, error) {

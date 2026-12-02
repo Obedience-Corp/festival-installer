@@ -79,6 +79,7 @@ func TestClassifyProvider(t *testing.T) {
 		{"fish alias that runs npx", providerFacts{Name: "claude", Kind: "function", Definition: `# Defined via source function claude --wraps='npx x' --description 'alias claude npx x'   npx x $argv          end`, First: "/h/shims/claude", Dirs: dirs}, base, providerAbsolute, "", true},
 		{"function built from a variable", providerFacts{Name: "claude", Kind: "function", Definition: `claude () { "$CLAUDE_BIN" "$@"; }`, First: "/h/shims/claude", Dirs: dirs}, base, providerAbsolute, "", true},
 		{"zsh alias to the bare name", providerFacts{Name: "claude", Kind: "alias", Definition: `claude='claude --model x'`, First: "/h/shims/claude", Dirs: dirs}, base, providerWrapped, "", true},
+		{"definition longer than the probe reads", providerFacts{Name: "claude", Kind: "function", Truncated: true, Definition: `claude () { local a=1; `, First: "/h/shims/claude", Dirs: dirs}, base, providerUnclassified, "", true},
 		{"fish function calling command", providerFacts{Name: "claude", Kind: "function", Definition: `# Defined in config.fish function claude  command claude $argv;  end`, First: "/h/shims/claude", Dirs: dirs}, base, providerWrapped, "", true},
 	}
 	for _, tc := range cases {
@@ -197,7 +198,7 @@ func TestShimStateKeepsUnknownKeys(t *testing.T) {
 }
 
 func TestMergeProbeStates(t *testing.T) {
-	order := []string{providerNotInstalled, providerReady, providerWrapped, providerShadowed, providerAbsolute}
+	order := []string{providerNotInstalled, providerReady, providerWrapped, providerUnclassified, providerShadowed, providerAbsolute}
 	for i, a := range order {
 		for j, b := range order {
 			for _, ownA := range []bool{false, true} {
@@ -229,6 +230,24 @@ func TestMergeProbeStates(t *testing.T) {
 			if modes := probeModes(goos, shell); len(modes) != 1 || modes[0] != "-lic" {
 				t.Fatalf("%s %s probe modes %q", goos, shell, modes)
 			}
+		}
+	}
+}
+
+func TestOrderedModes(t *testing.T) {
+	cases := []struct {
+		modes     []string
+		unchecked string
+		want      string
+	}{
+		{[]string{"-ic", "-lic"}, "", "-ic,-lic"},
+		{[]string{"-ic", "-lic"}, "-lic", "-lic,-ic"},
+		{[]string{"-ic", "-lic"}, "-ic", "-ic,-lic"},
+		{[]string{"-lic"}, "-ic", "-lic"},
+	}
+	for _, tc := range cases {
+		if got := strings.Join(orderedModes(tc.modes, tc.unchecked), ","); got != tc.want {
+			t.Errorf("%v unchecked %q: %s, want %s", tc.modes, tc.unchecked, got, tc.want)
 		}
 	}
 }

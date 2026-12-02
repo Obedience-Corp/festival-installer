@@ -367,9 +367,12 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 		return
 	}
 	if string(file.Data) != content {
-		if check {
+		switch {
+		case check && shim.Unknown:
+			r.addTimedOut("helper", helper, timedOutMessage)
+		case check:
 			r.add("helper", "stale", "Terminal helpers need configuration or an update.", helper, true)
-		} else {
+		default:
 			changed, err := file.Write(ctx, []byte(content), "")
 			if err != nil {
 				r.add("helper", "failed", err.Error(), helper, true)
