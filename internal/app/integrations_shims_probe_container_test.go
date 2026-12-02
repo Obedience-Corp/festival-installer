@@ -474,9 +474,12 @@ func TestIntegrationShimsCheckHasTotalDeadline(t *testing.T) {
 				t.Fatalf("check: %+v %v", r, err)
 			}
 			shims := shimChecks(r, "shims", "failed")
-			later := append(shimChecks(r, "fresh_shell", "failed"), shimChecks(r, "profile", "failed")...)
-			if len(shims) != 1 || !shims[0].TimedOut || len(later) != 1 || !later[0].TimedOut || later[0].Path != f.shellPath() || !strings.Contains(later[0].Message, "in time") {
-				t.Fatalf("timed-out checks: %+v", r.Checks)
+			if len(shims) != 1 || !shims[0].TimedOut {
+				t.Fatalf("shims check: %+v", r.Checks)
+			}
+			assertTimeoutsTruthful(t, r, f.shellPath())
+			if shell == "zsh" && !timedOut(r, "profile") {
+				t.Fatalf("zsh startup-directory lookup not tagged: %+v", r.Checks)
 			}
 			if len(providerChecks(t, r)) != 0 {
 				t.Fatalf("provider checks after a timeout: %+v", r.Checks)

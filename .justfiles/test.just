@@ -72,7 +72,7 @@ shell-integration-container-proof:
     out="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/shell-integration.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run TestZshCompletionPolicyAndLegacyHelper\|TestAppToolDirectorySurvivesShellStartup\|TestShimBlock\|TestProbeShims"' 2>&1)" || { printf '%s\n' "$out"; exit 1; }
     printf '%s\n' "$out"
     names=(TestZshCompletionPolicyAndLegacyHelper TestShimBlockIsPOSIX)
-    for t in TestAppToolDirectorySurvivesShellStartup TestShimBlockWinsOverLaterPathLine TestShimBlockIsInteractiveOnly TestShimBlockSafeWhenDirectoryMissing TestShimBlockIdempotentAcrossNestedStarts TestProbeShimsResolvesWithoutRunningProviders TestProbeShimsMissingToolPrintsEmptyPath; do
+    for t in TestAppToolDirectorySurvivesShellStartup TestShimBlockWinsOverLaterPathLine TestShimBlockIsInteractiveOnly TestShimBlockSafeWhenDirectoryMissing TestShimBlockIdempotentAcrossNestedStarts TestShimBlockGlobCharactersInDirectory TestProbeShimsResolvesWithoutRunningProviders TestProbeShimsMissingToolPrintsEmptyPath; do
         for s in bash zsh fish; do names+=("$t/$s"); done
     done
     for want in "${names[@]}"; do
@@ -126,6 +126,11 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsOldObeyAfterShimsRemovesThem
         TestIntegrationShimsObeyGoneRemovesShimsAndBlock
         TestIntegrationShimsNeverTouchDaemonOrHooks
+        TestIntegrationShimsLegacyPathShellStarts/old_unowned
+        TestIntegrationShimsLegacyPathShellStarts/old_owned
+        TestIntegrationShimsLegacyPathShellStarts/obey_absent
+        TestIntegrationShimsDefinitionsThatBypassTheShim/legacy_local_alias_only
+        TestIntegrationShimsDefinitionsThatBypassTheShim/alias_runs_npx
         TestIntegrationsFreshRepairAndOptOut
         TestIntegrationsPreserveCustomProviderAndReportConflict
     )
@@ -137,6 +142,18 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsDisableUsesRecordedProfiles/bash
         TestIntegrationShimsBashDeclinesPerProfile
         TestIntegrationShimsBashLoginAndNonLogin/neither
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/legacy_probe_unowned
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/zsh/legacy_probe_unowned
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/zsh/legacy_probe_owned
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/shell_init
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/shims_check
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/bridge
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/terminal_input
+        TestIntegrationShimsCancelledContextNeverRemoves/bash
+        TestIntegrationShimsBashNonLoginOnlyDefinitions/absolute_alias
+        TestIntegrationShimsBashNonLoginOnlyDefinitions/own_function
+        TestIntegrationShimsHeredocMarkersAreLeftAlone/bash
+        TestIntegrationShimsHeredocMarkersAreLeftAlone/zsh
         TestIntegrationShimsBashLoginAndNonLogin/login_only
         TestIntegrationShimsBashLoginAndNonLogin/non_login_only
         TestIntegrationShimsBashLoginAndNonLogin/both

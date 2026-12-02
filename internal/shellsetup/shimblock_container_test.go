@@ -285,3 +285,40 @@ func TestShimBlockIsPOSIX(t *testing.T) {
 		}
 	}
 }
+
+// TestShimBlockGlobCharactersInDirectory: a shim directory whose name holds
+// glob characters must remove only itself from PATH, never a look-alike.
+func TestShimBlockGlobCharactersInDirectory(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		t.Run(shell, func(t *testing.T) {
+			f := newShimShellFixture(t, shell)
+			globDir := filepath.Join(f.home, "s*h?[i]m")
+			lookAlike := filepath.Join(f.home, "sXhY[i]m")
+			for _, dir := range []string{globDir, lookAlike} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.stub(filepath.Join(globDir, "claude"), "#!/bin/sh\n# obey-wrap-shim v1\n")
+			profile := f.laterPathLine(lookAlike) + f.laterPathLine(globDir) + f.laterPathLine(f.real) + ShimBlock(shell, globDir)
+			f.writeProfile(profile)
+			path := lastLine(f.run("-ic", pathCommand(shell)))
+			entries := strings.Split(path, ":")
+			count, look := 0, 0
+			for _, e := range entries {
+				if e == globDir {
+					count++
+				}
+				if e == lookAlike {
+					look++
+				}
+			}
+			if entries[0] != globDir || look != 1 || shell == "fish" && count != 1 {
+				t.Fatalf("PATH %q: glob directory first=%v count=%d, look-alike count=%d", path, entries[0] == globDir, count, look)
+			}
+			if got := lastLine(f.run("-ic", f.resolveCommand("claude"))); got != filepath.Join(globDir, "claude") {
+				t.Fatalf("claude resolves to %q", got)
+			}
+		})
+	}
+}

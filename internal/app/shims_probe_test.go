@@ -42,6 +42,7 @@ func (f fakeShimFS) fs() shimFS {
 		Executable: func(p string) bool { return f.exec[p] },
 		HasMarker:  func(p string) bool { return f.marker[p] },
 		Resolve:    func(p string) string { return strings.TrimSuffix(p, "/") },
+		Expand:     func(p string) string { return strings.Replace(p, "~/", "/h/", 1) },
 	}
 }
 
@@ -71,6 +72,14 @@ func TestClassifyProvider(t *testing.T) {
 		{"R07 later directory first", providerFacts{Name: "claude", First: "/h/late/claude", Dirs: []string{"/h/late", "/h/shims", "/h/real"}}, base, providerShadowed, "/h/late", false},
 		{"nothing resolved but a real binary", providerFacts{Name: "claude", Dirs: dirs}, base, providerShadowed, "", false},
 		{"shim directory spelled with a slash", providerFacts{Name: "claude", First: "/h/shims/claude", Dirs: []string{"/h/shims/", "/h/real"}}, base, providerReady, "", false},
+		{"legacy alias only, nothing on PATH", providerFacts{Name: "claude", Kind: "alias", Definition: `alias claude='~/real/claude'`, First: "/h/shims/claude", Dirs: []string{"/h/shims"}}, base, providerAbsolute, "", true},
+		{"alias to a missing absolute path and nothing installed", providerFacts{Name: "claude", Kind: "alias", Definition: `alias claude='/nowhere/claude'`, First: "/h/shims/claude", Dirs: []string{"/h/shims"}}, base, providerNotInstalled, "", true},
+		{"alias that runs npx", providerFacts{Name: "claude", Kind: "alias", Definition: `alias claude='npx @anthropic-ai/claude-code'`, First: "/h/shims/claude", Dirs: dirs}, base, providerAbsolute, "", true},
+		{"alias to another name", providerFacts{Name: "claude", Kind: "alias", Definition: `claude=myclaude`, First: "/h/shims/claude", Dirs: dirs}, base, providerAbsolute, "", true},
+		{"fish alias that runs npx", providerFacts{Name: "claude", Kind: "function", Definition: `# Defined via source function claude --wraps='npx x' --description 'alias claude npx x'   npx x $argv          end`, First: "/h/shims/claude", Dirs: dirs}, base, providerAbsolute, "", true},
+		{"function built from a variable", providerFacts{Name: "claude", Kind: "function", Definition: `claude () { "$CLAUDE_BIN" "$@"; }`, First: "/h/shims/claude", Dirs: dirs}, base, providerAbsolute, "", true},
+		{"zsh alias to the bare name", providerFacts{Name: "claude", Kind: "alias", Definition: `claude='claude --model x'`, First: "/h/shims/claude", Dirs: dirs}, base, providerWrapped, "", true},
+		{"fish function calling command", providerFacts{Name: "claude", Kind: "function", Definition: `# Defined in config.fish function claude  command claude $argv;  end`, First: "/h/shims/claude", Dirs: dirs}, base, providerWrapped, "", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.label, func(t *testing.T) {
@@ -78,7 +87,7 @@ func TestClassifyProvider(t *testing.T) {
 			if got.Status != tc.status || got.Winner != tc.winner || got.Own != tc.own || got.Resolved != tc.facts.First {
 				t.Fatalf("got %+v, want status %s winner %q own %v", got, tc.status, tc.winner, tc.own)
 			}
-			if tc.status == providerAbsolute && got.Token != "/h/real/claude" {
+			if tc.status == providerAbsolute && strings.HasPrefix(tc.label, "R06") && got.Token != "/h/real/claude" {
 				t.Fatalf("token %q", got.Token)
 			}
 		})
@@ -188,24 +197,26 @@ func TestShimStateKeepsUnknownKeys(t *testing.T) {
 }
 
 func TestMergeProbeStates(t *testing.T) {
-	ready := providerState{Status: providerReady, Resolved: "/h/shims/grok"}
-	login := providerState{Status: providerShadowed, Resolved: "/h/login/grok", Winner: "/h/login"}
-	nonLogin := providerState{Status: providerShadowed, Resolved: "/h/rc/grok", Winner: "/h/rc"}
-	cases := []struct {
-		label         string
-		first, second providerState
-		want          providerState
-	}{
-		{"shadowed in neither", ready, ready, ready},
-		{"login only", login, ready, login},
-		{"non-login only", ready, nonLogin, nonLogin},
-		{"both", login, nonLogin, login},
-	}
-	for _, tc := range cases {
-		got := mergeProbeStates(mergeProbeStates(nil, map[string]providerState{"grok": tc.first}), map[string]providerState{"grok": tc.second})
-		if got["grok"] != tc.want {
-			t.Errorf("%s: got %+v, want %+v", tc.label, got["grok"], tc.want)
+	order := []string{providerNotInstalled, providerReady, providerWrapped, providerShadowed, providerAbsolute}
+	for i, a := range order {
+		for j, b := range order {
+			for _, ownA := range []bool{false, true} {
+				first := map[string]providerState{"grok": {Status: a, Own: ownA, Winner: "first"}}
+				second := map[string]providerState{"grok": {Status: b, Winner: "second"}}
+				got := mergeProbeStates(mergeProbeStates(nil, first), second)["grok"]
+				want, wantFrom := a, "first"
+				if j > i {
+					want, wantFrom = b, "second"
+				}
+				if got.Status != want || got.Winner != wantFrom || got.Own != ownA {
+					t.Errorf("login %s (own %v) + non-login %s: got %+v, want %s from the %s start", a, ownA, b, got, want, wantFrom)
+				}
+			}
 		}
+	}
+	nonLoginOwn := mergeProbeStates(mergeProbeStates(nil, map[string]providerState{"claude": {Status: providerReady}}), map[string]providerState{"claude": {Status: providerReady, Own: true}})
+	if !nonLoginOwn["claude"].Own {
+		t.Fatal("own_definition seen only in the non-login start was dropped")
 	}
 	if modes := probeModes("bash"); len(modes) != 2 || modes[0] != "-lic" || modes[1] != "-ic" {
 		t.Fatalf("bash probe modes %q", modes)

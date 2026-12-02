@@ -21,6 +21,9 @@ func providerWrapEligible(goos, shell string) bool {
 // profile the state says the installer wrote one into. A damaged marker pair
 // is the person's edit: the file is left untouched and reported.
 func (r *IntegrationReport) removeShimBlocks(ctx context.Context, st *shimState, paths []string, home string, check bool) {
+	if ctx.Err() != nil {
+		return
+	}
 	all := append(append([]string(nil), paths...), st.Written...)
 	seen := map[string]bool{}
 	for _, path := range all {
@@ -107,7 +110,7 @@ func sweepShimDir(dir string) (kept bool, err error) {
 
 func (r *IntegrationReport) removeShimDir(ctx context.Context, home, obeyPath string, check bool) {
 	dir := shimsDir(home)
-	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) || ctx.Err() != nil {
 		return
 	}
 	shims := shimFiles(dir)
@@ -119,10 +122,12 @@ func (r *IntegrationReport) removeShimDir(ctx context.Context, home, obeyPath st
 	}
 	if obeyPath != "" && len(shims) > 0 {
 		if _, err := runShims(ctx, obeyPath, "remove", dir); err != nil {
-			r.add("shims", "failed", "Provider shims could not be removed: "+err.Error(), dir, true)
-			r.markTimedOut(err)
+			r.addTimedOut("shims", dir, timedOutMessage)
 			return
 		}
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	kept, err := sweepShimDir(dir)
 	if err != nil {

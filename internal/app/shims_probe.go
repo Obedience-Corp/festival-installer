@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -31,6 +30,7 @@ type shimFS struct {
 	Executable func(path string) bool
 	HasMarker  func(path string) bool
 	Resolve    func(path string) string
+	Expand     func(path string) string
 }
 
 type providerState struct {
@@ -55,12 +55,17 @@ type providerFacts struct {
 // shadowed by the directory that does win.
 func classifyProvider(p providerFacts, shimDir string, fsys shimFS) providerState {
 	st := providerState{Resolved: p.First, Own: p.Kind == "function" || p.Kind == "alias"}
-	if realProviderPath(p, shimDir, fsys) == "" {
+	real := realProviderPath(p, shimDir, fsys)
+	if token := absoluteProviderToken(p.Definition, p.Name); token != "" && (real != "" || fsys.Executable(fsys.Expand(token))) {
+		st.Status, st.Token = providerAbsolute, token
+		return st
+	}
+	if real == "" {
 		st.Status = providerNotInstalled
 		return st
 	}
-	if token := absoluteProviderToken(p.Definition, p.Name); token != "" {
-		st.Status, st.Token = providerAbsolute, token
+	if st.Own && !invokesName(p.Definition, p.Name) {
+		st.Status, st.Token = providerAbsolute, otherCommand(p.Definition, p.Kind, p.Name)
 		return st
 	}
 	if p.First != "" && fsys.Resolve(filepath.Dir(p.First)) == fsys.Resolve(shimDir) {
@@ -99,6 +104,36 @@ func absoluteProviderToken(definition, name string) string {
 	return ""
 }
 
+// definitionBody drops the parts of a printed definition that name the
+// definition itself (a function header, `alias name=`, fish's --wraps and
+// --description options), leaving what it runs.
+func definitionBody(definition, name string) string {
+	q := regexp.QuoteMeta(name)
+	body := regexp.MustCompile(`^.*?\bfunction\s+`+q+`\b`).ReplaceAllString(definition, "")
+	body = regexp.MustCompile(`\s--?[A-Za-z][\w-]*(=('[^']*'|"[^"]*"|\S+))?(\s+('[^']*'|"[^"]*"))?`).ReplaceAllString(" "+body, " ")
+	body = regexp.MustCompile(`^\s*(function\s+)?`+q+`\s*\(\)`).ReplaceAllString(body, "")
+	return regexp.MustCompile(`^\s*(alias\s+)?`+q+`=`).ReplaceAllString(body, "")
+}
+
+// invokesName reports whether the person's definition runs the bare name, so
+// the shell's PATH search, and with it the shim, is what finally runs.
+func invokesName(definition, name string) bool {
+	re := regexp.MustCompile(`(^|[\s;&|({'"])((command|builtin|exec)\s+)?` + regexp.QuoteMeta(name) + `($|[\s;&|)'"])`)
+	return re.MatchString(definitionBody(definition, name))
+}
+
+// otherCommand names the first command word of a definition that does not
+// run the bare name, for the message; it is never run.
+func otherCommand(definition, _, name string) string {
+	for _, field := range strings.Fields(definitionBody(definition, name)) {
+		word := strings.Trim(field, `'"{};`)
+		if word != "" {
+			return word
+		}
+	}
+	return "another command"
+}
+
 func namesAbsoluteProvider(definition, name string) bool {
 	return absoluteProviderToken(definition, name) != ""
 }
@@ -111,6 +146,7 @@ func osShimFS() shimFS {
 		},
 		HasMarker: hasShimMarker,
 		Resolve:   resolvePath,
+		Expand:    expandHome,
 	}
 }
 
@@ -222,16 +258,22 @@ func (r *IntegrationReport) probeProviders(ctx context.Context, sc shimProbeCont
 	return merged, true
 }
 
-// mergeProbeStates keeps the first start's result unless a later start shows
-// the provider shadowed, which is what a person typing in that shell gets.
+// mergeProbeStates keeps, per provider, the worse of the two starts' results
+// (absolute_path, shadowed, wrapped_custom, ready, not_installed, worst first):
+// a person typing in either kind of terminal gets that one. own_definition is
+// true when either start saw the person's definition.
 func mergeProbeStates(merged, next map[string]providerState) map[string]providerState {
 	if merged == nil {
 		return next
 	}
 	for name, st := range next {
-		if st.Status == providerShadowed && merged[name].Status != providerShadowed {
-			merged[name] = st
+		was := merged[name]
+		own := was.Own || st.Own
+		if probeRank[st.Status] > probeRank[was.Status] {
+			was = st
 		}
+		was.Own = own
+		merged[name] = was
 	}
 	return merged
 }
@@ -244,9 +286,8 @@ func (r *IntegrationReport) probeProvidersOnce(ctx context.Context, sc shimProbe
 	}
 	script := shellsetup.ProbeShims(sc.shell, sc.helpers, providerNames, nonce)
 	out, err := shellsetup.RunProbe(ctx, sc.target.Path, mode, script)
-	if errors.Is(err, context.DeadlineExceeded) {
-		r.add("fresh_shell", "failed", probeTimeoutMessage, sc.target.Path, true)
-		r.markTimedOut(err)
+	if err != nil && endedByTime(ctx, err) {
+		r.addTimedOut("fresh_shell", sc.target.Path, probeTimeoutMessage)
 		return nil, false
 	}
 	parsed := shellsetup.ParseProbe(out, nonce)
@@ -446,3 +487,18 @@ func (r *IntegrationReport) recordDeclines(sc shimProbeContext) {
 		sc.decline(path)
 	}
 }
+
+func expandHome(path string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	for _, prefix := range []string{"~/", "$HOME/", "${HOME}/"} {
+		if rest, ok := strings.CutPrefix(path, prefix); ok {
+			return filepath.Join(home, rest)
+		}
+	}
+	return path
+}
+
+var probeRank = map[string]int{providerNotInstalled: 0, providerReady: 1, providerWrapped: 2, providerShadowed: 3, providerAbsolute: 4}

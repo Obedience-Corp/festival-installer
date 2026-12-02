@@ -63,7 +63,36 @@ func TestShimBlockText(t *testing.T) {
 		t.Fatalf("fish markers: %q", text)
 	}
 	q := Quote("fish", dir)
-	if !strings.Contains(text, "if status is-interactive\n") || !strings.Contains(text, "set -gx PATH "+q+" (string match -v -- "+q+" $PATH)\n") {
+	if !strings.Contains(text, "if status is-interactive\n") || !strings.Contains(text, "set -l __festival_path "+q+"\n") || !strings.Contains(text, "test \"$__festival_entry\" = "+q+";") || strings.Contains(text, "string match") {
 		t.Fatalf("fish body: %q", text)
+	}
+}
+
+func TestMarkersInsideHeredocAreRefused(t *testing.T) {
+	block := Marked(ShimBegin, ShimEnd, "line")
+	for _, text := range []string{
+		"cat <<'EOF' >/dev/null\n" + block + "EOF\n",
+		"cat <<EOF\n" + block + "EOF\n",
+		"cat <<-\"END\"\n" + block + "\tEND\n",
+		"x=1; cat << EOF | wc -l\n" + block + "EOF\n",
+	} {
+		if _, err := EnsureMarkedAtEnd(text, ShimBegin, ShimEnd, block); err == nil || !strings.Contains(err.Error(), "here-document") {
+			t.Fatalf("markers inside a here-document were taken for the block: %q %v", text, err)
+		}
+		if _, err := MergeMarked(text, ShimBegin, ShimEnd, ""); err == nil {
+			t.Fatalf("removal would cut a here-document: %q", text)
+		}
+	}
+	for _, before := range []string{
+		"cat <<'EOF'\nhello\nEOF\n",
+		"echo \"a << b\"\n",
+		"echo 'a << b'\n",
+		"# cat <<EOF\n",
+		"cat <<< \"here string\"\n",
+	} {
+		got, err := EnsureMarkedAtEnd(before+block+"tail\n", ShimBegin, ShimEnd, block)
+		if err != nil || got != before+"tail\n"+block {
+			t.Fatalf("a closed or look-alike here-document hid the block: %q -> %q %v", before, got, err)
+		}
 	}
 }

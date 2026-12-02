@@ -117,8 +117,7 @@ func (r *IntegrationReport) planShims(ctx context.Context, home, obeyPath string
 	}
 	run, err := runShims(ctx, obeyPath, verb, dir)
 	if err != nil {
-		r.add("shims", "failed", "Provider shims could not be checked or written: "+err.Error(), dir, true)
-		r.markTimedOut(err)
+		r.addTimedOut("shims", dir, timedOutMessage)
 		if check {
 			return shimPlan{Dir: dir, Active: true}, true
 		}
@@ -145,12 +144,6 @@ func (r *IntegrationReport) planShims(ctx context.Context, home, obeyPath string
 		r.Checks[len(r.Checks)-1].Cause = causeShimsUnsupported
 	}
 	return shimPlan{Unavailable: shimsUnavailableReason(run)}, true
-}
-
-func (r *IntegrationReport) markTimedOut(err error) {
-	if errors.Is(err, context.DeadlineExceeded) && len(r.Checks) > 0 {
-		r.Checks[len(r.Checks)-1].TimedOut = true
-	}
 }
 
 func (r *IntegrationReport) addProvider(c IntegrationCheck, lowersReady bool) {

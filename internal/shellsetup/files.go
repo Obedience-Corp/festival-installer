@@ -19,7 +19,12 @@ const ShimEnd = "# <<< festival provider shims <<<"
 
 func findMarked(original, begin, end string) (int, int, error) {
 	start, stop, offset := -1, -1, 0
-	for _, line := range strings.SplitAfter(original, "\n") {
+	lines := strings.SplitAfter(original, "\n")
+	inHeredoc := heredocLines(lines)
+	for i, line := range lines {
+		if marker := strings.TrimSpace(line); inHeredoc[i] && (marker == begin || marker == end) {
+			return -1, -1, fmt.Errorf("a marker line for the %q block is inside a here-document", begin)
+		}
 		switch strings.TrimSpace(line) {
 		case begin:
 			if start >= 0 || stop >= 0 {
@@ -199,4 +204,100 @@ func (f File) Write(ctx context.Context, data []byte, backupDir string) (bool, e
 		return false, err
 	}
 	return true, nil
+}
+
+type heredocEnd struct {
+	word  string
+	strip bool
+}
+
+// heredocLines marks the body lines of POSIX here-documents, so a marker line
+// that is text inside one is never taken for Festival's block.
+func heredocLines(lines []string) []bool {
+	inside := make([]bool, len(lines))
+	var pending []heredocEnd
+	for i, line := range lines {
+		if len(pending) > 0 {
+			inside[i] = true
+			text := strings.TrimRight(line, "\r\n")
+			if pending[0].strip {
+				text = strings.TrimLeft(text, "\t")
+			}
+			if text == pending[0].word {
+				pending = pending[1:]
+			}
+			continue
+		}
+		pending = append(pending, heredocOpeners(line)...)
+	}
+	return inside
+}
+
+// heredocOpeners finds unquoted, uncommented << operators (not <<<) and their
+// delimiter words in one line.
+func heredocOpeners(line string) []heredocEnd {
+	var out []heredocEnd
+	quote := byte(0)
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'':
+			quote = c
+		case c == '"':
+			quote = c
+		case c == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t'):
+			return out
+		case strings.HasPrefix(line[i:], "<<<"):
+			i += 2
+		case c == '<' && strings.HasPrefix(line[i:], "<<"):
+			end, next := heredocWord(line[i+2:])
+			if end.word != "" {
+				out = append(out, end)
+			}
+			i += 1 + next
+		}
+	}
+	return out
+}
+
+func heredocWord(rest string) (heredocEnd, int) {
+	used := 0
+	var end heredocEnd
+	if strings.HasPrefix(rest, "-") {
+		end.strip = true
+		rest, used = rest[1:], 1
+	}
+	trimmed := strings.TrimLeft(rest, " \t")
+	used += len(rest) - len(trimmed)
+	var word strings.Builder
+	quote := byte(0)
+	i := 0
+	for ; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			} else {
+				word.WriteByte(c)
+			}
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			continue
+		}
+		if c == '\\' {
+			continue
+		}
+		if strings.IndexByte(" \t\r\n;&|<>()", c) >= 0 {
+			break
+		}
+		word.WriteByte(c)
+	}
+	end.word = word.String()
+	return end, used + i
 }
