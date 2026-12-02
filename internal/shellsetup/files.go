@@ -26,7 +26,7 @@ func findMarked(original, begin, end string, heredocs bool) (int, int, error) {
 	}
 	for i, line := range lines {
 		if marker := strings.TrimSpace(line); inHeredoc[i] && (marker == begin || marker == end) {
-			return -1, -1, fmt.Errorf("a marker line for the %q block is inside a here-document", begin)
+			return -1, -1, fmt.Errorf("a marker line for the %q block is inside a here-document or a quoted string", begin)
 		}
 		switch strings.TrimSpace(line) {
 		case begin:
@@ -243,15 +243,19 @@ type heredocEnd struct {
 	strip bool
 }
 
-// heredocLines marks the body lines of POSIX here-documents, so a marker line
-// that is text inside one is never taken for Festival's block.
+// heredocLines marks the lines that are text rather than commands: the body
+// lines of POSIX here-documents and lines that start inside a quoted string
+// left open on an earlier line. A marker line there is never taken for
+// Festival's block. As in bash and zsh, a delimiter line ending in a carriage
+// return does not close its here-document.
 func heredocLines(lines []string) []bool {
 	inside := make([]bool, len(lines))
 	var pending []heredocEnd
+	quote := byte(0)
 	for i, line := range lines {
-		if len(pending) > 0 {
+		if len(pending) > 0 && quote == 0 {
 			inside[i] = true
-			text := strings.TrimRight(line, "\r\n")
+			text := strings.TrimSuffix(line, "\n")
 			if pending[0].strip {
 				text = strings.TrimLeft(text, "\t")
 			}
@@ -260,29 +264,42 @@ func heredocLines(lines []string) []bool {
 			}
 			continue
 		}
-		pending = append(pending, heredocOpeners(line)...)
+		inside[i] = quote != 0
+		var openers []heredocEnd
+		openers, quote = heredocOpeners(line, quote)
+		pending = append(pending, openers...)
 	}
 	return inside
 }
 
 // heredocOpeners finds unquoted, uncommented << operators (not <<<) and their
-// delimiter words in one line.
-func heredocOpeners(line string) []heredocEnd {
+// delimiter words in one line that starts in the given quote state, and
+// returns the quote state the line ends in: ' and " strings, $'...' and
+// backslash escapes carry across lines as they do in the shell.
+func heredocOpeners(line string, quote byte) ([]heredocEnd, byte) {
 	var out []heredocEnd
-	quote := byte(0)
 	for i := 0; i < len(line); i++ {
 		c := line[i]
 		switch {
-		case quote != 0:
-			if c == quote {
+		case quote == '\'':
+			if c == '\'' {
 				quote = 0
 			}
-		case c == '\'':
+		case quote == '"' || quote == '$':
+			if c == '\\' {
+				i++
+			} else if quote == '"' && c == '"' || quote == '$' && c == '\'' {
+				quote = 0
+			}
+		case c == '\\':
+			i++
+		case c == '$' && strings.HasPrefix(line[i:], "$'"):
+			quote = '$'
+			i++
+		case c == '\'' || c == '"':
 			quote = c
-		case c == '"':
-			quote = c
-		case c == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t'):
-			return out
+		case c == '#' && (i == 0 || strings.IndexByte(" \t;&|()<>", line[i-1]) >= 0):
+			return out, quote
 		case strings.HasPrefix(line[i:], "<<<"):
 			i += 2
 		case strings.HasPrefix(line[i:], "$((") || strings.HasPrefix(line[i:], "(("):
@@ -297,7 +314,7 @@ func heredocOpeners(line string) []heredocEnd {
 			i += 1 + next
 		}
 	}
-	return out
+	return out, quote
 }
 
 func heredocWord(rest string) (heredocEnd, int) {

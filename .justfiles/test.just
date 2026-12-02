@@ -188,6 +188,8 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsBashNonLoginOnlyDefinitions/own_function
         TestIntegrationShimsHeredocMarkersAreLeftAlone/bash
         TestIntegrationShimsHeredocMarkersAreLeftAlone/zsh
+        TestIntegrationShimsOpenQuoteHidesMarkers/bash
+        TestIntegrationShimsOpenQuoteHidesMarkers/zsh
         TestIntegrationShimsBashLoginAndNonLogin/login_only
         TestIntegrationShimsBashLoginAndNonLogin/non_login_only
         TestIntegrationShimsBashLoginAndNonLogin/both

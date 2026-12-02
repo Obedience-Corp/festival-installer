@@ -75,6 +75,10 @@ func TestMarkersInsideHeredocAreRefused(t *testing.T) {
 		"cat <<EOF\n" + block + "EOF\n",
 		"cat <<-\"END\"\n" + block + "\tEND\n",
 		"x=1; cat << EOF | wc -l\n" + block + "EOF\n",
+		": it's here <<EOF\n" + block + "EOF'\n",
+		"echo 'one\n" + block + "'\n",
+		"x=\"one\n" + block + "\"\n",
+		"cat >/dev/null <<EOF\nbody\nEOF\r\n" + block,
 	} {
 		if _, err := EnsureShimAtEnd(text, false, block); err == nil || !strings.Contains(err.Error(), "here-document") {
 			t.Fatalf("markers inside a here-document were taken for the block: %q %v", text, err)
@@ -93,6 +97,15 @@ func TestMarkersInsideHeredocAreRefused(t *testing.T) {
 		"x=$((1<<16))\n",
 		"(( HISTSIZE = 1 << 20 ))\n",
 		"y=$[1 << 2]\n",
+		"PS1='line one\nline two'\n",
+		"echo don\\'t\n",
+		"x=$'it\\'s'\n",
+		"x=1;# it's\n",
+		"echo \"it's\"\n",
+		"echo \"a\\\"b's\"\n",
+		"# it's a comment\n",
+		"cat <<EOF\nit's\nEOF\n",
+		"cat <<EOF\r\nbody\r\nEOF\n",
 	} {
 		got, err := EnsureShimAtEnd(before+block+"tail\n", false, block)
 		if err != nil || got != before+"tail\n"+block {
