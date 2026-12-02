@@ -43,6 +43,8 @@ jobs:
         run: just testing shell-integration-container-proof
       - name: Prove custom launcher conflicts and broken startup remain distinct
         run: just testing integration-reconcile-container-proof
+      - name: Prove the wrap notice records once
+        run: just testing wrap-notice-container-proof
       - name: Prove root Obey uninstall preserves hooks and receipt
         run: just testing uninstall-root-container-proof
       - name: Prove Festival App resolution, download, journal and swap in a container

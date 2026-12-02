@@ -90,6 +90,7 @@ func NewUpdateCommand() *cobra.Command {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "update: "+warning)
 				warnings = []string{warning}
 			}
+			tellWrapNotice(cmd.Context(), cmd.ErrOrStderr(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), res.Integrations, app.AcknowledgeWrapNotice)
 			if asJSON {
 				return jsonout.Success(cmd.OutOrStdout(), "update", res, warnings)
 			}
@@ -131,6 +132,7 @@ func runUpdateObey(cmd *cobra.Command, channel string, vo source.VerifyOptions, 
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "update: "+warning)
 		warnings = []string{warning}
 	}
+	tellWrapNotice(cmd.Context(), cmd.ErrOrStderr(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), res.Integrations, app.AcknowledgeWrapNotice)
 	if asJSON {
 		return jsonout.Success(cmd.OutOrStdout(), "update", res, warnings)
 	}

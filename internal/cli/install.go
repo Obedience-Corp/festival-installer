@@ -80,6 +80,7 @@ func NewInstallCommand() *cobra.Command {
 					warnings = append(warnings, note)
 				}
 			}
+			tellWrapNotice(cmd.Context(), cmd.ErrOrStderr(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), res.Integrations, app.AcknowledgeWrapNotice)
 			if res.SelfSkipped {
 				note := app.SelfSkippedNote(res.SelfPlacement, res.SelfPath)
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "install: "+note)

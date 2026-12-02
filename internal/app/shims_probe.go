@@ -378,7 +378,7 @@ func (r *IntegrationReport) writeShimBlocks(ctx context.Context, sc *shimProbeCo
 				continue
 			}
 			written = append(written, path)
-			r.Changed = true
+			r.shimLineMoved = true
 		}
 		sc.state.Written = addUnique(sc.state.Written, path)
 	}

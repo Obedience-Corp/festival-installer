@@ -65,6 +65,24 @@ A cleanup failure is reported with a retry path; binary removal still follows
 the existing uninstall warning contract. Installs without receipts are left alone. Cached helper files, preferences, and
 backups are retained; unrelated configuration is never removed.
 
+## One-time wrap notice
+
+When a person's own `claude`, `codex` or `grok` function or alias is wrapped by a
+provider shim, the report lists the names in `newly_wrapped`. When the repair moved
+its PATH line to the end of a profile, the profile path is in `newly_reordered`.
+Both lists are derived from `$FESTIVAL_HOME/shim-state.json` on every report,
+`--check` included, and are empty when automatic integration is disabled or the
+state file cannot be read. A repair never records anything. `reorder_only` is true
+when a repair changed something and its only change was writing or moving
+Festival's provider PATH line, which is what a provider installer re-run causes.
+
+`festival setup wrap-notice ack --provider claude --file /path/.zshrc --json` records
+the names as told, under the installer lock, and returns `acknowledged`, `reordered`,
+`disabled` and `notice` for exactly the names it newly recorded. Festival App calls it
+and shows the notice; `festival setup integrations`, `festival install` and
+`festival update` call it only on a terminal, without `--json`, and with `CI` unset.
+Opting out never clears the record.
+
 ## Provider commands
 
 With an obey that has `obey wrap shims`, the repair asks obey to write three

@@ -34,15 +34,19 @@ type IntegrationCheck struct {
 }
 
 type IntegrationReport struct {
-	Schema       string             `json:"schema"`
-	Capabilities []string           `json:"capabilities,omitempty"`
-	Shell        string             `json:"shell"`
-	Ready        bool               `json:"ready"`
-	Changed      bool               `json:"changed"`
-	NewTerminal  bool               `json:"new_terminal"`
-	Disabled     bool               `json:"disabled"`
-	Checks       []IntegrationCheck `json:"checks"`
-	runCtx       context.Context
+	Schema         string             `json:"schema"`
+	Capabilities   []string           `json:"capabilities,omitempty"`
+	Shell          string             `json:"shell"`
+	Ready          bool               `json:"ready"`
+	Changed        bool               `json:"changed"`
+	NewTerminal    bool               `json:"new_terminal"`
+	Disabled       bool               `json:"disabled"`
+	Checks         []IntegrationCheck `json:"checks"`
+	NewlyWrapped   []string           `json:"newly_wrapped,omitempty"`
+	NewlyReordered []string           `json:"newly_reordered,omitempty"`
+	ReorderOnly    bool               `json:"reorder_only,omitempty"`
+	runCtx         context.Context
+	shimLineMoved  bool
 }
 
 type IntegrationOptions struct {
@@ -181,7 +185,7 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 	} else {
 		reconcileShellTargets(ctx, &r, &settings, home, opts.Check, targets)
 	}
-	shellChanged := r.Changed
+	shellChanged := r.Changed || r.shimLineMoved
 	// Provider hooks remain useful for observation and explicit wrapped launches
 	// even when startup integration is disabled.
 	if ctx.Err() == nil {
@@ -194,20 +198,37 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 	if !opts.Check {
 		data, err := json.MarshalIndent(settings, "", "  ")
 		if err != nil {
+			r.foldShimLineMove(false)
 			return r, err
 		}
-		changed, err := settingsFile.Write(ctx, append(data, '\n'), filepath.Join(home, "backups", "integration"))
+		changed, err := writeIntegrationSettings(ctx, settingsFile, append(data, '\n'), filepath.Join(home, "backups", "integration"))
 		if err != nil {
+			r.foldShimLineMove(false)
 			return r, err
 		}
 		r.Changed = r.Changed || changed
-		if err := writeShimState(ctx, shimFile, settings.shim, home); err != nil {
+		if err := writeProviderShimState(ctx, shimFile, settings.shim, home); err != nil {
+			r.foldShimLineMove(false)
 			return r, err
 		}
 	}
 	r.NewTerminal = shellChanged && !r.Disabled
+	r.foldShimLineMove(true)
+	r.attachWrapNotice(home, settings.Disabled)
 	return r, parent.Err()
 }
+
+func (r *IntegrationReport) foldShimLineMove(finished bool) {
+	r.ReorderOnly = finished && r.shimLineMoved && !r.Changed
+	r.Changed = r.Changed || r.shimLineMoved
+}
+
+var (
+	writeIntegrationSettings = func(ctx context.Context, f shellsetup.File, data []byte, backupDir string) (bool, error) {
+		return f.Write(ctx, data, backupDir)
+	}
+	writeProviderShimState = writeShimState
+)
 
 // integrationAfterInstall retains a partial report when binary placement
 // succeeded but user configuration could not be completed.

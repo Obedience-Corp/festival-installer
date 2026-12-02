@@ -36,6 +36,7 @@ func NewSetupCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit JSON output")
 	cmd.AddCommand(newIntegrationsCommand())
 	cmd.AddCommand(newPrerequisitesCommand(app.SetupPrerequisites))
+	cmd.AddCommand(newWrapNoticeCommand(app.AcknowledgeWrapNotice))
 	return cmd
 }
 
@@ -82,6 +83,9 @@ func newIntegrationsCommand() *cobra.Command {
 				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", textsafe.Line(check.Status), textsafe.Line(check.Message)); err != nil {
 					return err
 				}
+			}
+			if !opts.Check {
+				tellWrapNotice(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), &report, app.AcknowledgeWrapNotice)
 			}
 			if report.Ready {
 				_, err = fmt.Fprintln(cmd.OutOrStdout(), "Terminal setup is ready. Open a new terminal to use newly configured helpers.")

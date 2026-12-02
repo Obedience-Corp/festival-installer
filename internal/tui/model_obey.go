@@ -106,6 +106,9 @@ func runObey(ctx context.Context, installed, allowUnverified bool, ps *progressS
 			if note := app.IntegrationNote(res.Integrations); note != "" {
 				body += "\n" + note + "\n"
 			}
+			if text := tuiWrapNotice(ctx, res.Integrations); text != "" {
+				body += "\n" + text + "\n"
+			}
 		}
 		if err != nil {
 			if !allowUnverified && hasErrorCode(err, "E_UNVERIFIED_REFUSED") {
