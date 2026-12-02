@@ -109,9 +109,12 @@ prefix, or in a case pattern. Any of those, a here-document or an unclosed
 quote in the definition gives `unclassified`. A definition that never names
 the provider is `absolute_path`.
 
-`festival setup integrations --keep-path-order` removes the provider block and
-remembers the choice; `--disable` removes everything Festival added, including
-the shims. If you delete the provider block by hand, Festival records that and
+`festival setup integrations --keep-path-order` removes the provider block at
+the end of your startup files and stops Festival adding it again. It does not
+take the shims off PATH: Festival's helper still puts them first where the
+helper runs, so a provider stays wrapped unless a PATH line of yours that runs
+later puts another directory ahead of them, which is then reported `shadowed`.
+`--disable` removes everything Festival added, including the shims. If you delete the provider block by hand, Festival records that and
 does not add it again until `festival setup integrations --enable`. These
 choices live in `<FESTIVAL_HOME>/shim-state.json`.
 

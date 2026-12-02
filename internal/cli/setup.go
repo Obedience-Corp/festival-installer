@@ -108,7 +108,7 @@ func newIntegrationsCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.Check, "check", false, "inspect without changing configuration")
 	cmd.Flags().BoolVar(&opts.Disable, "disable", false, "remove owned startup blocks and remember the opt-out")
 	cmd.Flags().BoolVar(&opts.Enable, "enable", false, "enable automatic integration after an opt-out")
-	cmd.Flags().BoolVar(&opts.KeepPathOrder, "keep-path-order", false, "remove Festival's provider PATH line from your startup files and keep your own PATH order (undo with --enable)")
+	cmd.Flags().BoolVar(&opts.KeepPathOrder, "keep-path-order", false, "stop adding, and remove, the provider block Festival writes at the end of your startup files, so a PATH line of yours after Festival's helper wins over the shims; the helper still puts the shims first where it runs (undo with --enable)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit a structured readiness report")
 	return cmd
 }
