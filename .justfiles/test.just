@@ -164,6 +164,7 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsReprobeTimeoutSaysWhatWasChecked/bash
         TestIntegrationShimsLongFunctionShadowedGetsBlock/bash
         TestIntegrationShimsLongFunctionShadowedGetsBlock/zsh
+        TestIntegrationShimsStampStaleIsNotReady/bash
         TestIntegrationShimsApplyHangingProbeIsBounded/bash
         TestIntegrationShimsSlowLoginStartGivesPartialCheck/bash
         TestIntegrationShimsBashNonLoginOnlyDefinitions/absolute_alias
@@ -224,9 +225,9 @@ uninstall-root-container-proof:
     root="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/uninstall-root.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache git >/dev/null && /proof -test.v -test.run "^TestUninstallObeyRootPreservesReceiptBinaryAndHooks$"' 2>&1)" || { printf '%s\n' "$root"; exit 1; }
     printf '%s\n' "$root"
     grep -q -e '--- PASS: TestUninstallObeyRootPreservesReceiptBinaryAndHooks' <<<"$root" || { echo "TestUninstallObeyRootPreservesReceiptBinaryAndHooks did not run and pass" >&2; exit 1; }
-    user="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/uninstall-root.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache git bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run ^TestUninstallObeyRemovesProviderShims$"' 2>&1)" || { printf '%s\n' "$user"; exit 1; }
+    user="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/uninstall-root.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache git bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run \"^(TestUninstallObeyRemovesProviderShims|TestUpdateObeyRefreshesShimStamp)$\""' 2>&1)" || { printf '%s\n' "$user"; exit 1; }
     printf '%s\n' "$user"
-    for want in TestUninstallObeyRemovesProviderShims/obey_removed TestUninstallObeyRemovesProviderShims/another_obey_remains_on_PATH TestUninstallObeyRemovesProviderShims/that_obey_cannot_write_shims TestUninstallObeyRemovesProviderShims; do
+    for want in TestUninstallObeyRemovesProviderShims/obey_removed TestUninstallObeyRemovesProviderShims/another_obey_remains_on_PATH TestUninstallObeyRemovesProviderShims/that_obey_cannot_write_shims TestUninstallObeyRemovesProviderShims TestUpdateObeyRefreshesShimStamp; do
         grep -q -e "--- PASS: $want" <<<"$user" || { echo "$want did not run and pass" >&2; exit 1; }
     done
     if grep -q -e '--- SKIP: TestUninstallObeyRemovesProviderShims' <<<"$user"; then echo "a proof test skipped" >&2; exit 1; fi

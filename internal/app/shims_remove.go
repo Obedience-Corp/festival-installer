@@ -84,10 +84,19 @@ func shimFiles(dir string) []string {
 	return out
 }
 
+// shimStampName is the file obey's ensure writes beside the shims; a shim
+// wraps only while obey is not newer than it.
+const shimStampName = ".obey-wrap-stamp"
+
 // sweepShimDir deletes only regular files that are shims by their first two
-// lines, then the directory when nothing else is left in it.
+// lines and obey's stamp, then the directory when nothing else is left in it.
 func sweepShimDir(dir string) (kept bool, err error) {
-	for _, path := range shimFiles(dir) {
+	files := shimFiles(dir)
+	stamp := filepath.Join(dir, shimStampName)
+	if info, err := os.Lstat(stamp); err == nil && info.Mode().IsRegular() {
+		files = append(files, stamp)
+	}
+	for _, path := range files {
 		if err := os.Remove(path); err != nil {
 			return true, err
 		}

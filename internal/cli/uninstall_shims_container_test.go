@@ -18,12 +18,16 @@ case "$*" in
 'wrap shims ensure '*)
 	mkdir -p "$5"
 	for n in claude codex grok; do printf '#!/bin/sh\n# obey-wrap-shim v1\n# obey=%s\nexit 0\n' "$7" > "$5/$n"; chmod 755 "$5/$n"; done
+	touch "$5/.obey-wrap-stamp"; if [ "$7" -nt "$5/.obey-wrap-stamp" ]; then touch -r "$7" "$5/.obey-wrap-stamp"; fi
 	echo '{"schema_version":1,"ok":true}'
 	;;
-'wrap shims check '*) echo '{"schema_version":1,"ok":true}' ;;
+'wrap shims check '*)
+	if [ -f "$5/.obey-wrap-stamp" ] && ! [ "$7" -nt "$5/.obey-wrap-stamp" ]; then sc=true; else sc=false; fi
+	if [ $sc = true ]; then echo '{"schema_version":1,"ok":true,"stamp_current":true}'; else echo '{"schema_version":1,"ok":false,"stamp_current":false}'; exit 1; fi
+	;;
 'wrap shims remove '*)
 	rm -f "$5/claude" "$5/codex" "$5/grok"
-	rmdir "$5" 2>/dev/null
+	if [ -f "$5/.obey-wrap-stamp" ] && [ "$(ls -A "$5")" = ".obey-wrap-stamp" ]; then rm -f "$5/.obey-wrap-stamp"; rmdir "$5"; fi
 	echo '{"schema_version":1,"ok":true}'
 	;;
 'wrap shell-init '*)

@@ -31,3 +31,19 @@ func TestClassifyShimsRun(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifyShimsRunReadsTheStamp(t *testing.T) {
+	exit1 := errors.New("exit status 1")
+	stale := classifyShimsRun(`{"schema_version":1,"command":"check","ok":false,"stamp_current":false,"shims":[]}`, exit1)
+	if stale.Outcome != shimsFailed || !stale.StampStale || stale.Detail != stampStaleMessage {
+		t.Fatalf("stale stamp: %+v", stale)
+	}
+	other := classifyShimsRun(`{"schema_version":1,"command":"check","ok":false,"stamp_current":true}`, exit1)
+	if other.Outcome != shimsFailed || other.StampStale {
+		t.Fatalf("a stale shim with a current stamp: %+v", other)
+	}
+	older := classifyShimsRun(`{"schema_version":1,"ok":false}`, exit1)
+	if older.StampStale {
+		t.Fatalf("no stamp_current field read as stale: %+v", older)
+	}
+}

@@ -5,9 +5,11 @@ package app
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Obedience-Corp/festival-installer/internal/shellsetup"
 )
@@ -114,4 +116,35 @@ func (f *shimFixture) execSlowWhen(call string) {
 	if err := os.Chmod(path, 0o700); err != nil {
 		f.t.Fatal(err)
 	}
+}
+
+// TestIntegrationShimsStampStaleIsNotReady: obey replaced after the last
+// ensure leaves the shims in place but not wrapping; --check says so and is
+// not ready, and the next repair runs ensure and makes the stamp current.
+func TestIntegrationShimsStampStaleIsNotReady(t *testing.T) {
+	t.Run("bash", func(t *testing.T) {
+		f := newShimFixture(t, "bash", shimObeySupported)
+		repairOK(t, "bash")
+		obey := filepath.Join(f.bin, "obey")
+		later := time.Now().Add(time.Hour)
+		if err := os.Chtimes(obey, later, later); err != nil {
+			t.Fatal(err)
+		}
+		r, err := ReconcileIntegrations(context.Background(), IntegrationOptions{Shell: "bash", Check: true})
+		if err != nil || r.Ready {
+			t.Fatalf("check with a stale stamp: %+v %v", r, err)
+		}
+		stale := shimChecks(r, "shims", "stale")
+		if len(stale) != 1 || !stale[0].Repairable || !strings.Contains(stale[0].Message, "obey changed after its provider shims were written") || len(providerChecks(t, r)) != 0 {
+			t.Fatalf("stale stamp report: %+v", r.Checks)
+		}
+		repairOK(t, "bash")
+		out, err := exec.Command(obey, "wrap", "shims", "check", "--dir", f.shims, "--obey", obey, "--json").Output()
+		if err != nil || !strings.Contains(string(out), `"stamp_current":true`) {
+			t.Fatalf("stamp after the repair: %s %v", out, err)
+		}
+		if r, err := ReconcileIntegrations(context.Background(), IntegrationOptions{Shell: "bash", Check: true}); err != nil || !r.Ready {
+			t.Fatalf("check after the repair: %+v %v", r, err)
+		}
+	})
 }

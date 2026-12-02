@@ -15,6 +15,12 @@ import (
 
 func integrationFixture(t *testing.T, shell string) (string, string) {
 	t.Helper()
+	return integrationFixtureAt(t, shell, "installer with ' quotes")
+}
+
+// integrationFixtureAt is integrationFixture with the managed home named.
+func integrationFixtureAt(t *testing.T, shell, managedName string) (string, string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix shell fixture")
 	}
@@ -23,7 +29,7 @@ func integrationFixture(t *testing.T, shell string) (string, string) {
 		t.Skip(shell + " unavailable")
 	}
 	home := t.TempDir()
-	managed := filepath.Join(home, "installer with ' quotes")
+	managed := filepath.Join(home, managedName)
 	t.Setenv("HOME", home)
 	t.Setenv("FESTIVAL_HOME", managed)
 	t.Setenv("OBEY_INSTALLER_HOME", "")

@@ -51,7 +51,12 @@ const (
 type shimsRun struct {
 	Outcome shimsOutcome
 	Detail  string
+	// StampStale: the shims are in place but obey changed after the last
+	// ensure, so every launch runs the provider directly until ensure runs.
+	StampStale bool
 }
+
+const stampStaleMessage = "obey changed after its provider shims were written, so a typed claude, codex or grok runs without obey until the next repair."
 
 type shimPlan struct {
 	Dir         string
@@ -86,8 +91,9 @@ func runShims(ctx context.Context, obeyPath, verb, dir string) (shimsRun, error)
 
 func classifyShimsRun(out string, runErr error) shimsRun {
 	var res struct {
-		SchemaVersion int  `json:"schema_version"`
-		OK            bool `json:"ok"`
+		SchemaVersion int   `json:"schema_version"`
+		OK            bool  `json:"ok"`
+		StampCurrent  *bool `json:"stamp_current"`
 	}
 	if json.Unmarshal([]byte(strings.TrimSpace(out)), &res) != nil || res.SchemaVersion == 0 {
 		return shimsRun{Outcome: shimsUnavailable, Detail: shortDetail(out, runErr)}
@@ -96,6 +102,9 @@ func classifyShimsRun(out string, runErr error) shimsRun {
 		return shimsRun{Outcome: shimsSchemaMismatch, Detail: fmt.Sprintf("obey reported provider shim schema %d, this installer reads %d", res.SchemaVersion, shimsSchemaVersion)}
 	}
 	if runErr != nil || !res.OK {
+		if res.StampCurrent != nil && !*res.StampCurrent {
+			return shimsRun{Outcome: shimsFailed, Detail: stampStaleMessage, StampStale: true}
+		}
 		return shimsRun{Outcome: shimsFailed, Detail: shortDetail(out, runErr)}
 	}
 	return shimsRun{Outcome: shimsSupported}
@@ -153,6 +162,10 @@ func (r *IntegrationReport) planShims(ctx context.Context, home, obeyPath string
 		r.add("shims", "ready", message, dir, false)
 		return shimPlan{Dir: dir, Active: true}, true
 	case shimsFailed:
+		if check && run.StampStale {
+			r.add("shims", "stale", "Provider shims are in place, but "+run.Detail, dir, true)
+			return shimPlan{Dir: dir, Active: true}, true
+		}
 		if check {
 			r.add("shims", "stale", "Provider shims need repair: "+run.Detail, dir, true)
 			return shimPlan{Dir: dir, Active: true}, true

@@ -46,7 +46,12 @@ type shimFixture struct {
 
 func newShimFixture(t *testing.T, shell string, mode shimObeyMode) *shimFixture {
 	t.Helper()
-	home, managed := integrationFixture(t, shell)
+	return newShimFixtureAt(t, shell, mode, "installer with ' quotes")
+}
+
+func newShimFixtureAt(t *testing.T, shell string, mode shimObeyMode, managedName string) *shimFixture {
+	t.Helper()
+	home, managed := integrationFixtureAt(t, shell, managedName)
 	profile, err := ShellRCFile(shell)
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +187,7 @@ __CHECK__
 ;;
 'wrap shims remove '*)
 	rm -f "$5/claude" "$5/codex" "$5/grok"
-	rmdir "$5" 2>/dev/null
+	if [ -f "$5/.obey-wrap-stamp" ] && [ "$(ls -A "$5")" = ".obey-wrap-stamp" ]; then rm -f "$5/.obey-wrap-stamp"; rmdir "$5"; fi
 	echo '{"schema_version":__SCHEMA__,"ok":true}'
 ;;
 __EXTRA__
@@ -192,8 +197,8 @@ esac
 
 func (f *shimFixture) setObey(mode shimObeyMode) {
 	f.t.Helper()
-	ensure := "\tmkdir -p \"$5\"\n\tfor n in claude codex grok; do printf '#!/bin/sh\\n# obey-wrap-shim v1\\n# obey=%s\\nexit 0\\n' \"$7\" > \"$5/$n\"; chmod 755 \"$5/$n\"; done\n\techo '{\"schema_version\":__SCHEMA__,\"ok\":true}'"
-	check := "\tif [ -x \"$5/claude\" ]; then echo '{\"schema_version\":__SCHEMA__,\"ok\":true}'; else echo '{\"schema_version\":__SCHEMA__,\"ok\":false}'; exit 1; fi"
+	ensure := "\tmkdir -p \"$5\"\n\tfor n in claude codex grok; do printf '#!/bin/sh\\n# obey-wrap-shim v1\\n# obey=%s\\nexit 0\\n' \"$7\" > \"$5/$n\"; chmod 755 \"$5/$n\"; done\n\ttouch \"$5/.obey-wrap-stamp\"; if [ \"$7\" -nt \"$5/.obey-wrap-stamp\" ]; then touch -r \"$7\" \"$5/.obey-wrap-stamp\"; fi\n\techo '{\"schema_version\":__SCHEMA__,\"ok\":true}'"
+	check := "\tif [ -f \"$5/.obey-wrap-stamp\" ] && ! [ \"$7\" -nt \"$5/.obey-wrap-stamp\" ]; then sc=true; else sc=false; fi\n\tif [ -x \"$5/claude\" ] && [ $sc = true ]; then echo '{\"schema_version\":__SCHEMA__,\"ok\":true,\"stamp_current\":true}'; else echo \"{\\\"schema_version\\\":__SCHEMA__,\\\"ok\\\":false,\\\"stamp_current\\\":$sc}\"; exit 1; fi"
 	schema := fmt.Sprint(shimsSchemaVersion)
 	extra := ""
 	switch mode {
