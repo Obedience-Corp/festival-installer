@@ -28,15 +28,9 @@ use different profiles. Missing shell executables are
 reported separately from startup/helper failures. An explicit `--shell`
 (name or absolute executable path) overrides detection. Unsupported
 shells and malformed/duplicate Festival blocks are reported for repair.
-Existing aliases/functions are preserved and may prevent automatic wrapping;
-explicit `obey wrap <provider>` remains available. Scripts and pipelines keep
-their normal behavior. A preserved launcher produces a `provider_wrapper` check
-with status `conflict`, naming the provider and the explicit command. It is not
-repairable by overwriting user configuration. The report remains `ready: false`
-because automatic wrapping is incomplete, while `fresh_shell` is `ready` when
-the required helpers load. Festival App can continue when these launcher
-conflicts are the only incomplete checks; failed startup, missing helpers, and
-failed provider hooks still block setup. The probe never launches a provider.
+Existing aliases and functions are never edited; see "Provider commands" below
+for how a typed `claude`, `codex` or `grok` is still started under obey. The
+probe never launches a provider.
 
 PowerShell's owned block is limited to console prompt
 sessions: script, command, encoded-command and ordinary piped invocations do
@@ -70,6 +64,56 @@ normal user so the hooks and binary are removed under the same identity.
 A cleanup failure is reported with a retry path; binary removal still follows
 the existing uninstall warning contract. Installs without receipts are left alone. Cached helper files, preferences, and
 backups are retained; unrelated configuration is never removed.
+
+## Provider commands
+
+With an obey that has `obey wrap shims`, the repair asks obey to write three
+small launchers (shims) for `claude`, `codex` and `grok` into
+`<FESTIVAL_HOME>/shims` and puts that directory first on PATH in the shell
+helper, so a typed provider name, or your own alias or function that ends by
+running it, starts under obey. Scripts, pipes and non-interactive runs pass
+straight through to the provider.
+
+The repair then starts your shell (bash twice: as a login and as a non-login
+shell) and asks what each name resolves to, without running it. Each provider
+gets one `provider_wrapper` check:
+
+- `ready`: the shim runs first. `wrapped_custom`: your own alias or function
+  runs and ends at the shim.
+- `absolute_path`: your definition runs a path or another command directly,
+  so Festival cannot wrap it; `obey wrap <name>` still works.
+- `reordered`: a later PATH line put another directory first, so the repair
+  wrote a separate block at the end of the startup file, between
+  `# >>> festival provider shims >>>` and `# <<< festival provider shims <<<`.
+  The message names the file and line number, never the line's text.
+- `shadowed`: something still runs first (a login file or hook that runs
+  later, or you removed the block or chose to keep your PATH order).
+- `not_installed`, `unclassified` (a definition longer than 64 KiB), and
+  `shims_unavailable` (this obey cannot write shims, or the install path holds
+  a character the shims cannot carry, such as an apostrophe; Festival keeps its
+  shell functions).
+
+`festival setup integrations --keep-path-order` removes the provider block and
+remembers the choice; `--disable` removes everything Festival added, including
+the shims. If you delete the provider block by hand, Festival records that and
+does not add it again until `festival setup integrations --enable`. These
+choices live in `<FESTIVAL_HOME>/shim-state.json`.
+
+The probe starts your real shell as an interactive shell, so system startup
+files also run (macOS `/etc/zshrc`, `/etc/zprofile`, `/etc/bashrc`,
+`/etc/profile`; Linux `/etc/zsh/*`, `/etc/bash.bashrc`; fish
+`/etc/fish/config.fish`, `vendor_conf.d` and `conf.d`) and can change what a
+typed name resolves to. A name a system file puts ahead of the shim is
+reported `shadowed`; the repair cannot change system files.
+
+A file named `<startup file>.bak.<number>` next to `.zshrc` is made by Grok's
+installer on its first edit (it also adds zsh `fpath` and `compinit` lines to
+its block). Festival does not create it; Festival's own backups are under
+`<FESTIVAL_HOME>/backups/integration`.
+
+Limits: a hook that changes PATH only when a prompt is drawn is not seen by the
+probe; `absolute_path` is a text match on the definition, never run; zsh is
+probed as a login shell, which is what macOS terminals start.
 
 ## App-managed toolchains and prerequisites
 
