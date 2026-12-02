@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -363,9 +364,13 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 	}
 	settings.Helpers = addUnique(settings.Helpers, helper)
 	profiles, err := integrationProfilesFor(ctx, target)
+	if errors.Is(err, context.DeadlineExceeded) {
+		r.add("profile", "failed", "The shell did not report its startup files in time, so Festival could not check them. Check slow startup files, then repair setup.", target.Path, true)
+		r.markTimedOut(err)
+		return
+	}
 	if err != nil {
 		r.add("profile", "failed", err.Error(), "", true)
-		r.markTimedOut(err)
 		return
 	}
 	for _, profile := range profiles {

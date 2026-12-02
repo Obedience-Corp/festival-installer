@@ -186,3 +186,33 @@ func TestShimStateKeepsUnknownKeys(t *testing.T) {
 		t.Fatalf("schema 2 not read as 2: %+v %v", future, err)
 	}
 }
+
+func TestMergeProbeStates(t *testing.T) {
+	ready := providerState{Status: providerReady, Resolved: "/h/shims/grok"}
+	login := providerState{Status: providerShadowed, Resolved: "/h/login/grok", Winner: "/h/login"}
+	nonLogin := providerState{Status: providerShadowed, Resolved: "/h/rc/grok", Winner: "/h/rc"}
+	cases := []struct {
+		label         string
+		first, second providerState
+		want          providerState
+	}{
+		{"shadowed in neither", ready, ready, ready},
+		{"login only", login, ready, login},
+		{"non-login only", ready, nonLogin, nonLogin},
+		{"both", login, nonLogin, login},
+	}
+	for _, tc := range cases {
+		got := mergeProbeStates(mergeProbeStates(nil, map[string]providerState{"grok": tc.first}), map[string]providerState{"grok": tc.second})
+		if got["grok"] != tc.want {
+			t.Errorf("%s: got %+v, want %+v", tc.label, got["grok"], tc.want)
+		}
+	}
+	if modes := probeModes("bash"); len(modes) != 2 || modes[0] != "-lic" || modes[1] != "-ic" {
+		t.Fatalf("bash probe modes %q", modes)
+	}
+	for _, shell := range []string{"zsh", "fish"} {
+		if modes := probeModes(shell); len(modes) != 1 || modes[0] != "-lic" {
+			t.Fatalf("%s probe modes %q", shell, modes)
+		}
+	}
+}

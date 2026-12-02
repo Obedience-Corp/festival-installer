@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -466,12 +467,15 @@ func TestIntegrationShimsCheckHasTotalDeadline(t *testing.T) {
 			start := time.Now()
 			r, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: shell, Check: true})
 			t.Logf("--check with a hanging obey and profile took %s", time.Since(start))
+			if report, err := json.Marshal(r); err == nil {
+				t.Logf("budget-expiry report (%s): %s", shell, report)
+			}
 			if err != nil || r.Schema != IntegrationSchema || r.Ready {
 				t.Fatalf("check: %+v %v", r, err)
 			}
 			shims := shimChecks(r, "shims", "failed")
 			later := append(shimChecks(r, "fresh_shell", "failed"), shimChecks(r, "profile", "failed")...)
-			if len(shims) != 1 || !shims[0].TimedOut || len(later) != 1 || !later[0].TimedOut {
+			if len(shims) != 1 || !shims[0].TimedOut || len(later) != 1 || !later[0].TimedOut || later[0].Path != f.shellPath() || !strings.Contains(later[0].Message, "in time") {
 				t.Fatalf("timed-out checks: %+v", r.Checks)
 			}
 			if len(providerChecks(t, r)) != 0 {
@@ -482,4 +486,13 @@ func TestIntegrationShimsCheckHasTotalDeadline(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (f *shimFixture) shellPath() string {
+	f.t.Helper()
+	path, err := exec.LookPath(f.shell)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return path
 }

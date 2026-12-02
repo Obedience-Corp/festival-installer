@@ -216,3 +216,72 @@ func TestProbeShimsMissingToolPrintsEmptyPath(t *testing.T) {
 		})
 	}
 }
+
+func TestShimBlockSafeWhenDirectoryMissing(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		t.Run(shell, func(t *testing.T) {
+			f := newShimShellFixture(t, shell)
+			missing := filepath.Join(f.home, "no shim dir")
+			f.writeProfile(f.laterPathLine(f.real) + ShimBlock(shell, missing))
+			out := f.run("-ic", f.resolveCommand("claude")+"; echo started-ok")
+			lines := strings.Split(strings.TrimSpace(out), "\n")
+			if len(lines) < 2 || strings.TrimSpace(lines[len(lines)-2]) != filepath.Join(f.real, "claude") || lastLine(out) != "started-ok" {
+				t.Fatalf("shell with a missing shim directory: %q", out)
+			}
+		})
+	}
+}
+
+func pathCommand(shell string) string {
+	if shell == "fish" {
+		return "string join : $PATH"
+	}
+	return "printf '%s\\n' \"$PATH\""
+}
+
+func TestShimBlockIdempotentAcrossNestedStarts(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		t.Run(shell, func(t *testing.T) {
+			f := newShimShellFixture(t, shell)
+			f.writeProfile(ShimBlock(shell, f.shim))
+			source := ". " + Quote(shell, f.profile) + "; "
+			if shell == "fish" {
+				source = "source " + Quote(shell, f.profile) + "; "
+			}
+			inner := f.binary + " -ic " + Quote(shell, source+pathCommand(shell))
+			for _, script := range []string{pathCommand(shell), source + pathCommand(shell), inner} {
+				path := lastLine(f.run("-ic", script))
+				entries := strings.Split(path, ":")
+				count := 0
+				for _, e := range entries {
+					if e == f.shim {
+						count++
+					}
+				}
+				if count != 1 || entries[0] != f.shim {
+					t.Fatalf("%q: PATH %q has the shim directory %d times or not first", script, path, count)
+				}
+			}
+		})
+	}
+}
+
+// TestShimBlockIsPOSIX runs the bash/zsh block text in a plain POSIX sh, which
+// also reads .profile when bash has no .bash_profile.
+func TestShimBlockIsPOSIX(t *testing.T) {
+	f := newShimShellFixture(t, "bash")
+	block := filepath.Join(f.home, "block.sh")
+	if err := os.WriteFile(block, []byte(f.laterPathLine(f.real)+ShimBlock("sh", f.shim)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for args, want := range map[string]string{"-ic": filepath.Join(f.shim, "claude"), "-c": filepath.Join(f.real, "claude")} {
+		out, err := Run(context.Background(), sh, args, ". "+Quote("sh", block)+"; command -v claude")
+		if err != nil || lastLine(out) != want {
+			t.Fatalf("sh %s: %q %v, want %s", args, out, err, want)
+		}
+	}
+}

@@ -71,8 +71,8 @@ shell-integration-container-proof:
     CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/shell-integration.test ./internal/shellsetup
     out="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/shell-integration.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run TestZshCompletionPolicyAndLegacyHelper\|TestAppToolDirectorySurvivesShellStartup\|TestShimBlock\|TestProbeShims"' 2>&1)" || { printf '%s\n' "$out"; exit 1; }
     printf '%s\n' "$out"
-    names=(TestZshCompletionPolicyAndLegacyHelper)
-    for t in TestAppToolDirectorySurvivesShellStartup TestShimBlockWinsOverLaterPathLine TestShimBlockIsInteractiveOnly TestProbeShimsResolvesWithoutRunningProviders TestProbeShimsMissingToolPrintsEmptyPath; do
+    names=(TestZshCompletionPolicyAndLegacyHelper TestShimBlockIsPOSIX)
+    for t in TestAppToolDirectorySurvivesShellStartup TestShimBlockWinsOverLaterPathLine TestShimBlockIsInteractiveOnly TestShimBlockSafeWhenDirectoryMissing TestShimBlockIdempotentAcrossNestedStarts TestProbeShimsResolvesWithoutRunningProviders TestProbeShimsMissingToolPrintsEmptyPath; do
         for s in bash zsh fish; do names+=("$t/$s"); done
     done
     for want in "${names[@]}"; do
@@ -136,6 +136,12 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsCodexZprofileShape/zsh
         TestIntegrationShimsDisableUsesRecordedProfiles/bash
         TestIntegrationShimsBashDeclinesPerProfile
+        TestIntegrationShimsBashLoginAndNonLogin/neither
+        TestIntegrationShimsBashLoginAndNonLogin/login_only
+        TestIntegrationShimsBashLoginAndNonLogin/non_login_only
+        TestIntegrationShimsBashLoginAndNonLogin/both
+        TestIntegrationShimsBashLoginAndNonLogin/bash_profile_does_not_source_bashrc
+        TestIntegrationShimsBashLoginAndNonLogin/dot_profile_only
         TestIntegrationShimsReportJSONShape/bash
         TestIntegrationsCustomProviderDoesNotHideBrokenStartup
     )
