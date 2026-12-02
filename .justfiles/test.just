@@ -113,6 +113,8 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsCheckHasTotalDeadline
         TestIntegrationShimsNoStateFileWithoutBlock
         TestIntegrationShimsDisableRemovesEverything
+        TestIntegrationShimsDisableRestoresExactBytes/final_newline
+        TestIntegrationShimsDisableRestoresExactBytes/no_final_newline
         TestIntegrationShimsDisableSweepsWithoutObey
         TestIntegrationShimsNoShellSetupInstallOptOut
         TestIntegrationShimsKeepPathOrder

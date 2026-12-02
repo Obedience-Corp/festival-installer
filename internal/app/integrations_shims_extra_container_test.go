@@ -179,3 +179,49 @@ func TestIntegrationShimsReportJSONShape(t *testing.T) {
 		}
 	})
 }
+
+// TestIntegrationShimsDisableRestoresExactBytes compares with the bytes the
+// person had before any repair, not with output of the code under test.
+func TestIntegrationShimsDisableRestoresExactBytes(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		for _, finalNewline := range []bool{true, false} {
+			name := shell + "/final_newline"
+			if !finalNewline {
+				name = shell + "/no_final_newline"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newShimFixture(t, shell, shimObeySupported)
+				p0 := "# my settings\n" + strings.TrimSuffix(f.pathLine(f.real), "\n")
+				if finalNewline {
+					p0 += "\n"
+				}
+				f.writeRC(p0)
+				login := filepath.Join(f.home, ".bash_profile")
+				var b0 string
+				if shell == "bash" {
+					b0 = f.read(login)
+				}
+				repairOK(t, shell)
+				late := f.pathLine(f.lateBin("grok"))
+				f.appendRC(late)
+				if c := providerCheck(t, repairOK(t, shell), "grok"); c.Status != providerReordered {
+					t.Fatalf("control: grok %+v", c)
+				}
+				r, err := ReconcileIntegrations(context.Background(), IntegrationOptions{Shell: shell, Disable: true})
+				if err != nil || !r.Disabled {
+					t.Fatalf("disable: %+v %v", r, err)
+				}
+				want := p0 + late
+				if !finalNewline {
+					want = p0 + "\n" + late
+				}
+				if got := f.readRC(); got != want {
+					t.Fatalf("profile after disable:\n%q\nwant the person's bytes plus their later line:\n%q", got, want)
+				}
+				if shell == "bash" && f.read(login) != b0 {
+					t.Fatalf(".bash_profile after disable %q, want %q", f.read(login), b0)
+				}
+			})
+		}
+	}
+}

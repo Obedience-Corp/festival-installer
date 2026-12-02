@@ -101,6 +101,9 @@ func TestUninstallObeyRemovesProviderShims(t *testing.T) {
 				t.Fatal(err)
 			}
 			_ = file.Close()
+			login := filepath.Join(home, ".bash_profile")
+			rcBefore, _ := os.ReadFile(rc)
+			loginBefore, _ := os.ReadFile(login)
 			if _, err := app.ReconcileIntegrations(ctx, app.IntegrationOptions{Shell: "bash"}); err != nil {
 				t.Fatal(err)
 			}
@@ -140,6 +143,11 @@ func TestUninstallObeyRemovesProviderShims(t *testing.T) {
 			}
 			if hits := startupFilesWith(t, home, shellsetup.ShimBegin); len(hits) != 0 {
 				t.Fatalf("shim block remains in %v", hits)
+			}
+			for path, want := range map[string][]byte{rc: rcBefore, login: loginBefore} {
+				if got, _ := os.ReadFile(path); string(got) != string(want) {
+					t.Fatalf("%s after uninstall is not its bytes before the shim block:\n%q\nwant\n%q", path, got, want)
+				}
 			}
 			if mode == "that obey cannot write shims" {
 				helper, err := os.ReadFile(filepath.Join(f.home, "shell", "festival.bash"))
