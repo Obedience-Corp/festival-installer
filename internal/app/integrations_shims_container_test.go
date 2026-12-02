@@ -98,7 +98,7 @@ func TestIntegrationShimsOldObeyNotOwnedKeepsFunctionHelper(t *testing.T) {
 	modes := map[string]shimObeyMode{"exit1": shimObeyOldExit1, "exit0_text": shimObeyOldExit0NonJSON}
 	for label, mode := range modes {
 		for _, shell := range []string{"bash", "zsh", "fish"} {
-			t.Run(label+"/"+shell, func(t *testing.T) {
+			t.Run(shell+"/"+label, func(t *testing.T) {
 				f := newShimFixture(t, shell, mode)
 				r, err := ReconcileIntegrations(context.Background(), IntegrationOptions{Shell: shell})
 				if err != nil || !r.Ready {

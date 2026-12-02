@@ -60,3 +60,11 @@ func TestPrintProbeShimsScript(t *testing.T) {
 	}
 	fmt.Print(ProbeShims(shell, []string{"cgo", "fgo"}, ProviderNames, os.Getenv("FESTIVAL_PROBE_PRINT_NONCE")))
 }
+
+func TestPrintShimBlock(t *testing.T) {
+	shell := os.Getenv("FESTIVAL_BLOCK_PRINT_SHELL")
+	if shell == "" {
+		t.Skip("set FESTIVAL_BLOCK_PRINT_SHELL to print the shim block")
+	}
+	fmt.Print(ShimBlock(shell, os.Getenv("FESTIVAL_BLOCK_PRINT_DIR")))
+}
