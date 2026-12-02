@@ -314,3 +314,108 @@ func TestIntegrationShimsHeredocMarkersAreLeftAlone(t *testing.T) {
 		})
 	}
 }
+
+// TestIntegrationShimsPhaseEndsMidProbe ends the shim phase through the seam
+// at the second probe start: the completed first start still decides the
+// block, which is written, and every provider check is tagged partial.
+func TestIntegrationShimsPhaseEndsMidProbe(t *testing.T) {
+	t.Run("bash", func(t *testing.T) {
+		f := newShimFixture(t, "bash", shimObeySupported)
+		repairOK(t, "bash")
+		f.appendRC(f.pathLine(f.lateBin("grok")))
+		var cancelPhase context.CancelFunc
+		starts := 0
+		savedPhase, savedHook := newShimPhase, beforeProbeStart
+		t.Cleanup(func() { newShimPhase, beforeProbeStart = savedPhase, savedHook })
+		newShimPhase = func(ctx context.Context, _ bool) (context.Context, context.CancelFunc) {
+			phase, cancel := context.WithCancel(ctx)
+			cancelPhase = cancel
+			return phase, cancel
+		}
+		beforeProbeStart = func(string) {
+			starts++
+			if starts == 2 {
+				cancelPhase()
+			}
+		}
+		r, err := ReconcileIntegrations(context.Background(), IntegrationOptions{Shell: "bash"})
+		if err != nil || !r.Ready {
+			t.Fatalf("apply: %+v %v", r, err)
+		}
+		if starts != 2 {
+			t.Fatalf("%d probe starts were attempted, want 2 (the phase ended at the second)", starts)
+		}
+		for _, c := range providerChecks(t, r) {
+			if !c.TimedOut {
+				t.Fatalf("partial result not tagged: %+v", c)
+			}
+		}
+		if c := providerCheck(t, r, "grok"); c.Status != providerReordered {
+			t.Fatalf("grok %+v", c)
+		}
+		for _, path := range f.profiles() {
+			if !strings.HasSuffix(f.read(path), shellsetup.ShimBlock("bash", f.shims)) {
+				t.Fatalf("%s: the block decided from the completed start was not written", path)
+			}
+			if out, err := exec.Command("bash", "-n", path).CombinedOutput(); err != nil {
+				t.Fatalf("%s is not valid bash: %s %v", path, out, err)
+			}
+		}
+	})
+}
+
+// TestIntegrationShimsApplyHangingProbeIsBounded: every probe start hangs; the
+// apply starts one shell, writes nothing it could not decide, and tags the
+// unfinished checks.
+func TestIntegrationShimsApplyHangingProbeIsBounded(t *testing.T) {
+	t.Run("bash", func(t *testing.T) {
+		f := newShimFixture(t, "bash", shimObeySupported)
+		repairOK(t, "bash")
+		wrapper, log := f.countingShell()
+		f.appendRC("[ -f " + shellsetup.Quote("bash", f.slow()) + " ] && sleep 60\n")
+		before := f.readRC()
+		f.goSlow()
+		r, err := ReconcileIntegrations(context.Background(), IntegrationOptions{Shell: wrapper})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := f.lines(log); got != 1 {
+			t.Fatalf("%d shell starts, want 1: the phase budget is shared by every start", got)
+		}
+		if f.readRC() != before {
+			t.Fatal("the profile changed although no probe completed")
+		}
+		if out, err := exec.Command("bash", "-n", f.profile).CombinedOutput(); err != nil {
+			t.Fatalf("profile is not valid bash: %s %v", out, err)
+		}
+		if !timedOut(r, "fresh_shell") || len(providerChecks(t, r)) != 3 {
+			t.Fatalf("unfinished checks not reported: %+v", r.Checks)
+		}
+		for _, c := range providerChecks(t, r) {
+			if !c.TimedOut {
+				t.Fatalf("untagged provider check: %+v", c)
+			}
+		}
+	})
+}
+
+// TestIntegrationShimsSlowLoginStartGivesPartialCheck: a login start slower
+// than the --check budget no longer leaves the check timed out at every
+// launch: the completed non-login start gives a usable, tagged result.
+func TestIntegrationShimsSlowLoginStartGivesPartialCheck(t *testing.T) {
+	t.Run("bash", func(t *testing.T) {
+		f := newShimFixture(t, "bash", shimObeySupported)
+		repairOK(t, "bash")
+		appendTo(t, filepath.Join(f.home, ".bash_profile"), "[ -f "+shellsetup.Quote("bash", f.slow())+" ] && sleep 60\n")
+		f.goSlow()
+		r, err := ReconcileIntegrations(context.Background(), IntegrationOptions{Shell: "bash", Check: true})
+		if err != nil || !r.Ready {
+			t.Fatalf("check with a slow login start is not usable: %+v %v", r.Checks, err)
+		}
+		for _, name := range providerNames {
+			if c := providerCheck(t, r, name); c.Status != providerReady || !c.TimedOut {
+				t.Fatalf("%s %+v, want ready tagged as partial", name, c)
+			}
+		}
+	})
+}

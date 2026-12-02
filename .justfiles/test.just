@@ -150,6 +150,9 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/bridge
         TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/terminal_input
         TestIntegrationShimsCancelledContextNeverRemoves/bash
+        TestIntegrationShimsPhaseEndsMidProbe/bash
+        TestIntegrationShimsApplyHangingProbeIsBounded/bash
+        TestIntegrationShimsSlowLoginStartGivesPartialCheck/bash
         TestIntegrationShimsBashNonLoginOnlyDefinitions/absolute_alias
         TestIntegrationShimsBashNonLoginOnlyDefinitions/own_function
         TestIntegrationShimsHeredocMarkersAreLeftAlone/bash

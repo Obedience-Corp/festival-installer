@@ -283,6 +283,7 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 	wrap := providerWrapEligible(runtime.GOOS, shell)
 	var shim shimPlan
 	obeyGone := false
+	phase := ctx
 	for _, tool := range []string{"camp", "fest", "obey"} {
 		path, _, err := resolveToolFrom(ctx, tool, origin)
 		if err != nil && endedByTime(ctx, err) {
@@ -310,7 +311,10 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 			continue
 		}
 		if tool == "obey" {
-			plan, ok := r.planShims(ctx, home, path, check)
+			var cancelPhase context.CancelFunc
+			phase, cancelPhase = newShimPhase(ctx, check)
+			defer cancelPhase()
+			plan, ok := r.planShims(phase, home, path, check)
 			if !ok {
 				return
 			}
@@ -405,7 +409,7 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 	}
 	if shim.Active && (shell == "bash" || shell == "zsh" || shell == "fish") {
 		sc := shimProbeContext{shell: shell, target: target, home: home, check: check, shimDir: shim.Dir, helpers: helpers, profiles: profiles, state: &settings.shim}
-		if !r.reconcileProviders(ctx, sc) {
+		if !r.reconcileProviders(ctx, phase, sc) {
 			return
 		}
 		r.add("fresh_shell", "ready", "New terminals load camp, fest and available provider helpers.", target.Path, false)

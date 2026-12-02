@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -235,27 +236,48 @@ func (sc *shimProbeContext) skip(path, why string) {
 
 const probeTimeoutMessage = "The shell did not finish starting in time (15 seconds for a repair, 6 seconds for a check), so Festival could not check which command a typed claude, codex or grok runs. Check slow startup files, then repair setup."
 
-// probeModes lists the shell starts the provider probe runs. Bash reads
-// .bashrc alone in a non-login terminal, while a login shell's file usually
-// sources .bashrc and then re-runs the helper, so a line in .bashrc that
-// shadows the shim is only visible to the non-login start.
-func probeModes(shell string) []string {
-	if shell == "bash" {
+// probeModes lists the shell starts the provider probe runs, the one the
+// platform's terminals use first. Bash reads .bashrc alone in a non-login
+// start (Linux terminals), while a login file that sources .bashrc re-runs the
+// helper after it (macOS terminals start login shells), so each start can see
+// a shadow the other cannot. The non-login start is also the cheaper one.
+func probeModes(goos, shell string) []string {
+	switch {
+	case shell == "bash" && goos == "darwin":
 		return []string{"-lic", "-ic"}
+	case shell == "bash":
+		return []string{"-ic", "-lic"}
 	}
 	return []string{"-lic"}
 }
 
-func (r *IntegrationReport) probeProviders(ctx context.Context, sc shimProbeContext) (map[string]providerState, bool) {
+type probeOutcome int
+
+const (
+	probeDone probeOutcome = iota
+	probeTimedOut
+	probeFailed
+)
+
+// beforeProbeStart is a test seam called before each probe shell start.
+var beforeProbeStart = func(string) {}
+
+// probeProviders runs the starts in order and merges them. When a later start
+// runs out of time after an earlier one completed, what the completed start
+// showed is returned as partial.
+func (r *IntegrationReport) probeProviders(ctx context.Context, sc shimProbeContext) (map[string]providerState, bool, probeOutcome) {
 	var merged map[string]providerState
-	for _, mode := range probeModes(sc.shell) {
-		states, ok := r.probeProvidersOnce(ctx, sc, mode)
-		if !ok {
-			return nil, false
+	for _, mode := range probeModes(runtime.GOOS, sc.shell) {
+		states, outcome := probeProvidersOnce(ctx, sc, mode)
+		switch {
+		case outcome == probeTimedOut && merged != nil:
+			return merged, true, probeDone
+		case outcome != probeDone:
+			return nil, false, outcome
 		}
 		merged = mergeProbeStates(merged, states)
 	}
-	return merged, true
+	return merged, false, probeDone
 }
 
 // mergeProbeStates keeps, per provider, the worse of the two starts' results
@@ -278,22 +300,23 @@ func mergeProbeStates(merged, next map[string]providerState) map[string]provider
 	return merged
 }
 
-func (r *IntegrationReport) probeProvidersOnce(ctx context.Context, sc shimProbeContext, mode string) (map[string]providerState, bool) {
+func probeProvidersOnce(ctx context.Context, sc shimProbeContext, mode string) (map[string]providerState, probeOutcome) {
 	nonce, err := shellsetup.NewProbeNonce()
 	if err != nil {
-		r.add("fresh_shell", "failed", err.Error(), sc.target.Path, true)
-		return nil, false
+		return nil, probeFailed
 	}
+	if ctx.Err() != nil {
+		return nil, probeTimedOut
+	}
+	beforeProbeStart(mode)
 	script := shellsetup.ProbeShims(sc.shell, sc.helpers, providerNames, nonce)
 	out, err := shellsetup.RunProbe(ctx, sc.target.Path, mode, script)
 	if err != nil && endedByTime(ctx, err) {
-		r.addTimedOut("fresh_shell", sc.target.Path, probeTimeoutMessage)
-		return nil, false
+		return nil, probeTimedOut
 	}
 	parsed := shellsetup.ParseProbe(out, nonce)
 	if err != nil || !parsed.Ready {
-		r.add("fresh_shell", "failed", "The shell did not load the expected helpers. Check terminal startup errors, then repair setup.", sc.target.Path, true)
-		return nil, false
+		return nil, probeFailed
 	}
 	states := map[string]providerState{}
 	fsys := osShimFS()
@@ -301,7 +324,7 @@ func (r *IntegrationReport) probeProvidersOnce(ctx context.Context, sc shimProbe
 		p := parsed.Providers[name]
 		states[name] = classifyProvider(providerFacts{Name: name, Kind: p.Kind, Definition: p.Definition, First: p.First, Dirs: parsed.SearchDirs}, sc.shimDir, fsys)
 	}
-	return states, true
+	return states, probeDone
 }
 
 // writeShimBlocks appends or moves the shim block in each profile. A damaged
@@ -394,14 +417,18 @@ func collectShadowEvidence(before map[string]providerState, targets []string) ma
 // reconcileProviders probes once, writes or moves the shim block when a
 // provider resolves ahead of the shim, probes again after a write, and adds
 // one provider_wrapper check per provider.
-func (r *IntegrationReport) reconcileProviders(ctx context.Context, sc shimProbeContext) bool {
+// reconcileProviders runs inside the shim phase: phase bounds every probe start
+// together; ctx is the run's own context and is used for the writes, so a
+// block decided from a completed probe is written even when the phase ends.
+func (r *IntegrationReport) reconcileProviders(ctx, phase context.Context, sc shimProbeContext) bool {
 	if sc.state.KeepPathOrder {
 		r.removeShimBlocks(ctx, sc.state, sc.profiles, sc.home, sc.check)
 	} else {
 		r.recordDeclines(sc)
 	}
-	before, ok := r.probeProviders(ctx, sc)
-	if !ok {
+	before, partial, outcome := r.probeProviders(phase, sc)
+	if outcome != probeDone {
+		r.providersNotChecked(sc, outcome)
 		return false
 	}
 	after := before
@@ -426,8 +453,11 @@ func (r *IntegrationReport) reconcileProviders(ctx context.Context, sc shimProbe
 				return false
 			}
 			if len(written) > 0 {
-				if after, ok = r.probeProviders(ctx, sc); !ok {
-					return false
+				verified, morePartial, outcome := r.probeProviders(phase, sc)
+				if outcome == probeDone {
+					after, partial = verified, partial || morePartial
+				} else {
+					after, partial = assumeMoved(before), true
 				}
 			}
 		}
@@ -443,9 +473,38 @@ func (r *IntegrationReport) reconcileProviders(ctx context.Context, sc shimProbe
 		rep.Declined = firstDeclined(sc)
 	}
 	for _, c := range providerChecksFor(rep, before, after) {
+		c.TimedOut = partial
 		r.addProvider(c, c.Status == providerShadowed && c.Repairable)
 	}
 	return true
+}
+
+// assumeMoved stands for a re-probe that ran out of time after the block was
+// written: the providers it was written for are reported reordered, tagged
+// timed_out because that was not verified.
+func assumeMoved(before map[string]providerState) map[string]providerState {
+	after := map[string]providerState{}
+	for name, st := range before {
+		if st.Status == providerShadowed {
+			st.Status, st.Winner = providerReady, ""
+		}
+		after[name] = st
+	}
+	return after
+}
+
+// providersNotChecked reports a probe that learned nothing: fresh_shell, and
+// one provider_wrapper check per provider, all timed out when time ran out.
+func (r *IntegrationReport) providersNotChecked(sc shimProbeContext, outcome probeOutcome) {
+	if outcome != probeTimedOut {
+		r.add("fresh_shell", "failed", "The shell did not load the expected helpers. Check terminal startup errors, then repair setup.", sc.target.Path, true)
+		return
+	}
+	r.addTimedOut("fresh_shell", sc.target.Path, probeTimeoutMessage)
+	for _, name := range providerNames {
+		r.addTimedOut("provider_wrapper", sc.target.Path, "Festival did not finish checking which command a typed "+name+" runs. Nothing here is known to be broken; the next repair checks it again.")
+		r.Checks[len(r.Checks)-1].Provider = name
+	}
 }
 
 func shadowedCount(states map[string]providerState) int {

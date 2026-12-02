@@ -218,12 +218,17 @@ func TestMergeProbeStates(t *testing.T) {
 	if !nonLoginOwn["claude"].Own {
 		t.Fatal("own_definition seen only in the non-login start was dropped")
 	}
-	if modes := probeModes("bash"); len(modes) != 2 || modes[0] != "-lic" || modes[1] != "-ic" {
-		t.Fatalf("bash probe modes %q", modes)
+	if modes := probeModes("linux", "bash"); len(modes) != 2 || modes[0] != "-ic" || modes[1] != "-lic" {
+		t.Fatalf("linux bash probe modes %q: the non-login start Linux terminals use runs first", modes)
+	}
+	if modes := probeModes("darwin", "bash"); len(modes) != 2 || modes[0] != "-lic" || modes[1] != "-ic" {
+		t.Fatalf("darwin bash probe modes %q: the login start macOS terminals use runs first", modes)
 	}
 	for _, shell := range []string{"zsh", "fish"} {
-		if modes := probeModes(shell); len(modes) != 1 || modes[0] != "-lic" {
-			t.Fatalf("%s probe modes %q", shell, modes)
+		for _, goos := range []string{"linux", "darwin"} {
+			if modes := probeModes(goos, shell); len(modes) != 1 || modes[0] != "-lic" {
+				t.Fatalf("%s %s probe modes %q", goos, shell, modes)
+			}
 		}
 	}
 }

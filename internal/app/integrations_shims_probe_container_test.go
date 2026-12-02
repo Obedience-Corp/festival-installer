@@ -343,8 +343,13 @@ func TestIntegrationShimsProbeFailureIsReportedNotFatal(t *testing.T) {
 			if len(failed) != 1 || !failed[0].TimedOut || !strings.Contains(failed[0].Message, "15 seconds") {
 				t.Fatalf("fresh_shell %+v", r.Checks)
 			}
-			if len(providerChecks(t, r)) != 0 || strings.Contains(f.readRC(), shellsetup.ShimBegin) {
-				t.Fatalf("provider checks or a shim block after a failed probe: %+v", r.Checks)
+			for _, c := range providerChecks(t, r) {
+				if !c.TimedOut || c.Status != "failed" {
+					t.Fatalf("an unchecked provider was given a status: %+v", c)
+				}
+			}
+			if len(providerChecks(t, r)) != 3 || strings.Contains(f.readRC(), shellsetup.ShimBegin) {
+				t.Fatalf("provider checks missing or a shim block after a failed probe: %+v", r.Checks)
 			}
 		})
 		t.Run(shell+"/missing_shell", func(t *testing.T) {
@@ -478,11 +483,13 @@ func TestIntegrationShimsCheckHasTotalDeadline(t *testing.T) {
 				t.Fatalf("shims check: %+v", r.Checks)
 			}
 			assertTimeoutsTruthful(t, r, f.shellPath())
-			if shell == "zsh" && !timedOut(r, "profile") {
-				t.Fatalf("zsh startup-directory lookup not tagged: %+v", r.Checks)
+			if !timedOut(r, "fresh_shell") {
+				t.Fatalf("the probe that could not start is not reported: %+v", r.Checks)
 			}
-			if len(providerChecks(t, r)) != 0 {
-				t.Fatalf("provider checks after a timeout: %+v", r.Checks)
+			for _, c := range providerChecks(t, r) {
+				if !c.TimedOut {
+					t.Fatalf("a provider check after a timeout without timed_out: %+v", c)
+				}
 			}
 			if _, err := os.Stat(started); !os.IsNotExist(err) {
 				t.Fatal("the probe shell started after the shims check used the whole budget")

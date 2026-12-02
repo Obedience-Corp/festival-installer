@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Obedience-Corp/festival-installer/internal/shellsetup"
 )
@@ -20,6 +21,23 @@ const (
 )
 
 var providerNames = shellsetup.ProviderNames
+
+const (
+	// shimPhaseBudget bounds the whole shim phase of an apply (ensure and every
+	// probe start), so the first repair after an update stays short.
+	shimPhaseBudget = 15 * time.Second
+	// checkReserve keeps the end of the --check budget for the hook and
+	// terminal-input checks that follow the shim phase.
+	checkReserve = time.Second
+)
+
+// newShimPhase is a seam so a test can end the phase without waiting.
+var newShimPhase = func(ctx context.Context, check bool) (context.Context, context.CancelFunc) {
+	if deadline, ok := ctx.Deadline(); ok && check {
+		return context.WithDeadline(ctx, deadline.Add(-checkReserve))
+	}
+	return context.WithTimeout(ctx, shimPhaseBudget)
+}
 
 type shimsOutcome int
 
