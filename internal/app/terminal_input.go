@@ -106,6 +106,10 @@ func reconcileTerminalInput(ctx context.Context, r *IntegrationReport, check boo
 		command.Stdin = os.Stdin
 	}
 	raw, err := command.Output()
+	if err != nil && endedByTime(run, err) {
+		r.addTimedOut("terminal_input", obeyPath, timedOutMessage)
+		return
+	}
 	if err != nil {
 		// A legacy Obey may predate this setup contract. It cannot claim the new
 		// feature is configured; updating Obey remains the actionable remediation.

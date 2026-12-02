@@ -43,6 +43,11 @@ notty:
 starter:
     docker run --rm -v "{{invocation_directory()}}:/src:ro" golang:1.26-alpine sh -c 'cp -a /src /work && cd /work && go test -tags container_fs -run "Test(ExecuteStarter|StarterResult)" ./internal/app'
 
+# Run Go tests in a container on a copy of the source: no home is mounted and no installer code runs on the host.
+# SHELL is bash, as on the CI runner, so shell setup and provider shims run in the same tests there and here.
+go-test-container run="." pkgs="./...":
+    docker run --rm -v "{{invocation_directory()}}:/src:ro" golang:1.26-alpine sh -c 'apk add --no-cache git bash zsh fish >/dev/null && cp -a /src /work && chown -R nobody /work && mkdir -p /tmp/h && chown nobody /tmp/h && su nobody -s /bin/sh -c "cd /work && SHELL=/bin/bash HOME=/tmp/h GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomod GOFLAGS=-buildvcs=false go test -v -count=1 -run \"{{run}}\" {{pkgs}}"'
+
 # Pass absolute paths to Linux Camp/Fest binaries for end-to-end onboarding.
 starter-real camp_binary fest_binary:
     #!/usr/bin/env bash
@@ -65,7 +70,16 @@ shell-integration-container-proof:
     set -euo pipefail
     mkdir -p bin
     CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/shell-integration.test ./internal/shellsetup
-    docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/shell-integration.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run TestZshCompletionPolicyAndLegacyHelper\|TestAppToolDirectorySurvivesShellStartup"'
+    out="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/shell-integration.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run TestZshCompletionPolicyAndLegacyHelper\|TestAppToolDirectorySurvivesShellStartup\|TestShimBlock\|TestProbeShims"' 2>&1)" || { printf '%s\n' "$out"; exit 1; }
+    printf '%s\n' "$out"
+    names=(TestZshCompletionPolicyAndLegacyHelper TestShimBlockIsPOSIX)
+    for t in TestAppToolDirectorySurvivesShellStartup TestShimBlockWinsOverLaterPathLine TestShimBlockIsInteractiveOnly TestShimBlockSafeWhenDirectoryMissing TestShimBlockIdempotentAcrossNestedStarts TestShimBlockGlobCharactersInDirectory TestShimBlockApostropheDirectory TestProbeShimsResolvesWithoutRunningProviders TestProbeShimsMissingToolPrintsEmptyPath; do
+        for s in bash zsh fish; do names+=("$t/$s"); done
+    done
+    for want in "${names[@]}"; do
+        grep -q -e "--- PASS: $want" <<<"$out" || { echo "$want did not run and pass" >&2; exit 1; }
+    done
+    if grep -q -e '--- SKIP: \(TestZsh\|TestAppTool\|TestShimBlock\|TestProbeShims\)' <<<"$out"; then echo "a proof test skipped" >&2; exit 1; fi
 
 # Verify setup preserves custom launchers while distinguishing broken startup.
 integration-reconcile-container-proof docker_context="":
@@ -77,15 +91,165 @@ integration-reconcile-container-proof docker_context="":
     fi
     mkdir -p bin
     CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/integration-reconcile.test ./internal/app
-    "${docker[@]}" run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/integration-reconcile.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run TestIntegration\|TestUnsupportedShell"'
+    out="$("${docker[@]}" run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/integration-reconcile.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run TestIntegration\|TestUnsupportedShell"' 2>&1)" || { printf '%s\n' "$out"; exit 1; }
+    printf '%s\n' "$out"
+    all3=(
+        TestIntegrationShimsEnsureWritesHelperAndPrependsDirectory
+        TestIntegrationShimsOldObeyNotOwnedKeepsFunctionHelper/exit1
+        TestIntegrationShimsOldObeyNotOwnedKeepsFunctionHelper/exit0_text
+        TestIntegrationShimsOldObeyOwnedAsksForUpdate
+        TestIntegrationShimsEnsureFailureLeavesHelperUntouched
+        TestIntegrationShimsFutureSchemaIsUnavailableEvenWhenOwned
+        TestIntegrationShimsShellInitFailureHasCause
+        TestIntegrationShimsProviderStatuses
+        TestIntegrationShimsReorderWritesBlockAtEnd
+        TestIntegrationShimsReorderMovesBlockPastLaterLines
+        TestIntegrationShimsReorderedReportsOwnDefinition
+        TestIntegrationShimsProviderInstallerBlock_grok
+        TestIntegrationShimsGrokReinstallShadowsAgain
+        TestIntegrationShimsPersonsLaterPathLineKeepsWinning
+        TestIntegrationShimsLateStartupLineStaysShadowed
+        TestIntegrationShimsProbeFailureIsReportedNotFatal
+        TestIntegrationShimsCheckModeWritesNothing
+        TestIntegrationShimsCheckHasTotalDeadline
+        TestIntegrationShimsNoStateFileWithoutBlock
+        TestIntegrationShimsDisableRemovesEverything
+        TestIntegrationShimsDisableRestoresExactBytes/final_newline
+        TestIntegrationShimsDisableRestoresExactBytes/no_final_newline
+        TestIntegrationShimsDisableSweepsWithoutObey
+        TestIntegrationShimsNoShellSetupInstallOptOut
+        TestIntegrationShimsKeepPathOrder
+        TestIntegrationShimsDeletedBlockIsNeverReAdded
+        TestIntegrationShimsDeletedBlockWithoutShadowIsSilent
+        TestIntegrationShimsUnreadableStateBlocksWrites
+        TestIntegrationShimsMatchedPairBroken
+        TestIntegrationShimsReadOnlyProfile
+        TestIntegrationShimsOldObeyAfterShimsRemovesThem
+        TestIntegrationShimsObeyGoneRemovesShimsAndBlock
+        TestIntegrationShimsNeverTouchDaemonOrHooks
+        TestIntegrationShimsLongFunction/wrapped_4k
+        TestIntegrationShimsLongFunction/absolute_4k
+        TestIntegrationShimsLongFunction/over_limit
+        TestIntegrationShimsStateFollowsDisk
+        TestIntegrationShimsLegacyPathShellStarts/old_unowned
+        TestIntegrationShimsLegacyPathShellStarts/old_owned
+        TestIntegrationShimsLegacyPathShellStarts/obey_absent
+        TestIntegrationShimsDefinitionsThatBypassTheShim/legacy_local_alias_only
+        TestIntegrationShimsDefinitionsThatBypassTheShim/alias_runs_npx
+        TestIntegrationShimsOwnDefinitionCommandPosition/mention_alias
+        TestIntegrationShimsOwnDefinitionCommandPosition/mention_function
+        TestIntegrationShimsOwnDefinitionCommandPosition/argument
+        TestIntegrationShimsOwnDefinitionCommandPosition/pipeline
+        TestIntegrationShimsOwnDefinitionCommandPosition/two_lines
+        TestIntegrationShimsOwnDefinitionCommandPosition/assignment
+        TestIntegrationsFreshRepairAndOptOut
+        TestIntegrationsPreserveCustomProviderAndReportConflict
+    )
+    names=(
+        TestIntegrationShimsProviderInstallerBlock_codex/bash
+        TestIntegrationShimsProviderInstallerBlock_codex/zsh
+        TestIntegrationShimsProviderInstallerBlock_codexFish/fish
+        TestIntegrationShimsCodexZprofileShape/zsh
+        TestIntegrationShimsDisableUsesRecordedProfiles/bash
+        TestIntegrationShimsBashDeclinesPerProfile
+        TestIntegrationShimsBashLoginAndNonLogin/neither
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/legacy_probe_unowned
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/zsh/legacy_probe_unowned
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/zsh/legacy_probe_owned
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/shell_init
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/shims_check
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/bridge
+        TestIntegrationShimsBudgetExpiryIsTaggedEverywhere/bash/terminal_input
+        TestIntegrationShimsCancelledContextNeverRemoves/bash
+        TestIntegrationShimsPhaseEndsMidProbe/bash
+        TestIntegrationShimsArithmeticAboveMainBlock/bash
+        TestIntegrationShimsArithmeticAboveMainBlock/zsh
+        TestIntegrationShimsUncheckedStartRunsFirstNextTime/bash
+        TestIntegrationShimsOldObeyHangingCheckIsTagged/bash
+        TestIntegrationShimsBridgeOwnDeadlineIsTagged/bash
+        TestIntegrationShimsTerminalInputOwnDeadlineIsTagged/bash
+        TestIntegrationShimsReprobeTimeoutSaysWhatWasChecked/bash
+        TestIntegrationShimsLongFunctionShadowedGetsBlock/bash
+        TestIntegrationShimsLongFunctionShadowedGetsBlock/zsh
+        TestIntegrationShimsStampStaleIsNotReady/bash
+        TestIntegrationShimsUnsupportedPath/apostrophe/bash
+        TestIntegrationShimsUnsupportedPath/apostrophe/zsh
+        TestIntegrationShimsUnsupportedPath/apostrophe/fish
+        TestIntegrationShimsUnsupportedPath/colon/bash
+        TestIntegrationShimsUnsupportedPath/double_quote/bash
+        TestIntegrationShimsObeyRefusalIsAFinding/bash
+        TestIntegrationShimsEnsureErrorsAreFailures/eacces/bash
+        TestIntegrationShimsEnsureErrorsAreFailures/enospc/bash
+        TestIntegrationShimsEnsureErrorsAreFailures/read_only/bash
+        TestIntegrationShimsShadowedNpxAliasIsNotReordered/zsh
+        TestIntegrationShimsApplyHangingProbeIsBounded/bash
+        TestIntegrationShimsSlowLoginStartGivesPartialCheck/bash
+        TestIntegrationShimsBashNonLoginOnlyDefinitions/absolute_alias
+        TestIntegrationShimsBashNonLoginOnlyDefinitions/own_function
+        TestIntegrationShimsHeredocMarkersAreLeftAlone/bash
+        TestIntegrationShimsHeredocMarkersAreLeftAlone/zsh
+        TestIntegrationShimsOpenQuoteHidesMarkers/bash
+        TestIntegrationShimsOpenQuoteHidesMarkers/zsh
+        TestIntegrationShimsBashLoginAndNonLogin/login_only
+        TestIntegrationShimsBashLoginAndNonLogin/non_login_only
+        TestIntegrationShimsBashLoginAndNonLogin/both
+        TestIntegrationShimsBashLoginAndNonLogin/bash_profile_does_not_source_bashrc
+        TestIntegrationShimsBashLoginAndNonLogin/dot_profile_only
+        TestIntegrationShimsReportJSONShape/bash
+        TestIntegrationsCustomProviderDoesNotHideBrokenStartup
+    )
+    for t in "${all3[@]}"; do
+        for s in bash zsh fish; do
+            case "$t" in */*) names+=("${t%%/*}/$s/${t#*/}") ;; *) names+=("$t/$s") ;; esac
+        done
+    done
+    for want in "${names[@]}"; do
+        grep -q -e "--- PASS: $want" <<<"$out" || { echo "$want did not run and pass" >&2; exit 1; }
+    done
+    if grep -q -e '--- SKIP: TestIntegrationShims' <<<"$out"; then echo "a proof test skipped" >&2; exit 1; fi
 
-# Prove sudo/root cannot mutate provider hooks or remove the Obey receipt/binary.
+# Run the integration repair against a real Linux obey binary (build it from the obey tree that has `wrap shims`).
+integration-real-obey-container-proof obey_binary:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    test -x {{quote(obey_binary)}}
+    mkdir -p bin
+    CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/integration-real-obey.test ./internal/app
+    out="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/integration-real-obey.test:/proof:ro" -v {{quote(obey_binary)}}:/tools/obey:ro -e FESTIVAL_PROOF_OBEY=/tools/obey alpine:3.21 sh -c 'apk add --no-cache bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run ^TestIntegrationRealObey"' 2>&1)" || { printf '%s\n' "$out"; exit 1; }
+    printf '%s\n' "$out"
+    for s in bash zsh fish; do grep -q -e "--- PASS: TestIntegrationRealObeyEnsuresAndRemovesShims/$s" <<<"$out" || { echo "real obey proof did not run for $s" >&2; exit 1; }; done
+    if grep -q -e '--- SKIP: TestIntegrationRealObey' <<<"$out"; then echo "the real obey proof skipped" >&2; exit 1; fi
+
+# Run the shell and reconcile proofs with bash 3.2.57, the shell macOS ships.
+bash32-container-proof:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p bin
+    docker build -q -t festival-installer-bash32:local -f scripts/ci/bash32.Dockerfile scripts/ci >/dev/null
+    CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/bash32-shell.test ./internal/shellsetup
+    CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/bash32-app.test ./internal/app
+    out="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -e FESTIVAL_EXPECT_BASH=3.2.57 -v "$PWD/bin/bash32-shell.test:/shell.test:ro" -v "$PWD/bin/bash32-app.test:/app.test:ro" festival-installer-bash32:local sh -c 'useradd -m probe 2>/dev/null || true; su probe -s /bin/sh -c "PATH=/opt/bash32/bin:/usr/bin:/bin /shell.test -test.v -test.run \"TestBashVersionIs32|TestShimBlock|TestProbeShims\" && PATH=/opt/bash32/bin:/usr/bin:/bin /app.test -test.v -test.run \"TestBashVersionIs32|TestIntegrationShims.*/bash\""' 2>&1)" || { printf '%s\n' "$out"; exit 1; }
+    printf '%s\n' "$out"
+    for want in TestBashVersionIs32 TestShimBlockWinsOverLaterPathLine/bash TestShimBlockIsInteractiveOnly/bash TestProbeShimsResolvesWithoutRunningProviders/bash TestIntegrationShimsProviderStatuses/bash TestIntegrationShimsReorderWritesBlockAtEnd/bash TestIntegrationShimsReorderMovesBlockPastLaterLines/bash TestIntegrationShimsDisableRemovesEverything/bash TestIntegrationShimsKeepPathOrder/bash TestIntegrationShimsOwnDefinitionCommandPosition/bash/mention_function TestIntegrationShimsOwnDefinitionCommandPosition/bash/two_lines; do
+        grep -q -e "--- PASS: $want" <<<"$out" || { echo "$want did not run and pass" >&2; exit 1; }
+    done
+    if grep -q -e '--- SKIP: \(TestBashVersionIs32\|TestShimBlock\|TestProbeShims\|TestIntegrationShims\)' <<<"$out"; then echo "a bash 3.2 proof skipped" >&2; exit 1; fi
+
+# Prove sudo/root cannot mutate provider hooks or remove the Obey receipt/binary, and that uninstall removes provider shims.
 uninstall-root-container-proof:
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p bin
     CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/uninstall-root.test ./internal/cli
-    docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/uninstall-root.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache git >/dev/null && /proof -test.v -test.run "^TestUninstallObeyRootPreservesReceiptBinaryAndHooks$"'
+    root="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/uninstall-root.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache git >/dev/null && /proof -test.v -test.run "^TestUninstallObeyRootPreservesReceiptBinaryAndHooks$"' 2>&1)" || { printf '%s\n' "$root"; exit 1; }
+    printf '%s\n' "$root"
+    grep -q -e '--- PASS: TestUninstallObeyRootPreservesReceiptBinaryAndHooks' <<<"$root" || { echo "TestUninstallObeyRootPreservesReceiptBinaryAndHooks did not run and pass" >&2; exit 1; }
+    user="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/uninstall-root.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache git bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run \"^(TestUninstallObeyRemovesProviderShims|TestUpdateObeyRefreshesShimStamp)$\""' 2>&1)" || { printf '%s\n' "$user"; exit 1; }
+    printf '%s\n' "$user"
+    for want in TestUninstallObeyRemovesProviderShims/obey_removed TestUninstallObeyRemovesProviderShims/another_obey_remains_on_PATH TestUninstallObeyRemovesProviderShims/that_obey_cannot_write_shims TestUninstallObeyRemovesProviderShims TestUpdateObeyRefreshesShimStamp; do
+        grep -q -e "--- PASS: $want" <<<"$user" || { echo "$want did not run and pass" >&2; exit 1; }
+    done
+    if grep -q -e '--- SKIP: TestUninstallObeyRemovesProviderShims' <<<"$user"; then echo "a proof test skipped" >&2; exit 1; fi
 
 # Prove Festival App resolution, download, journal and swap inside a Linux container.
 app-container-proof:

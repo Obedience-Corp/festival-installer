@@ -15,6 +15,12 @@ import (
 
 func integrationFixture(t *testing.T, shell string) (string, string) {
 	t.Helper()
+	return integrationFixtureAt(t, shell, "installer with ' quotes")
+}
+
+// integrationFixtureAt is integrationFixture with the managed home named.
+func integrationFixtureAt(t *testing.T, shell, managedName string) (string, string) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix shell fixture")
 	}
@@ -23,7 +29,7 @@ func integrationFixture(t *testing.T, shell string) (string, string) {
 		t.Skip(shell + " unavailable")
 	}
 	home := t.TempDir()
-	managed := filepath.Join(home, "installer with ' quotes")
+	managed := filepath.Join(home, managedName)
 	t.Setenv("HOME", home)
 	t.Setenv("FESTIVAL_HOME", managed)
 	t.Setenv("OBEY_INSTALLER_HOME", "")
@@ -169,16 +175,16 @@ func TestIntegrationsPreserveCustomProviderAndReportConflict(t *testing.T) {
 				}
 				for _, check := range []bool{false, true, false} {
 					r, err := ReconcileIntegrations(context.Background(), IntegrationOptions{Shell: shell, Check: check})
-					if err != nil || r.Ready {
-						t.Fatalf("custom conflict not reported: %+v %v", r, err)
+					if err != nil || !r.Ready {
+						t.Fatalf("custom command not reported as usable: %+v %v", r, err)
 					}
 					conflict, fresh := false, false
 					for _, c := range r.Checks {
-						if c.ID == "provider_wrapper" && c.Status == "conflict" && strings.Contains(c.Message, "obey wrap claude") && !c.Repairable {
+						if c.ID == "provider_wrapper" && c.Status == "shims_unavailable" && c.Provider == "claude" && strings.Contains(c.Message, "obey wrap claude") && !c.Repairable {
 							conflict = true
 							continue
 						}
-						if c.Status != "ready" && c.Status != "not_required" {
+						if c.Status != "ready" && c.Status != "not_required" && c.Status != "shims_unavailable" {
 							t.Fatalf("unexpected setup failure: %+v", c)
 						}
 						fresh = fresh || c.ID == "fresh_shell" && c.Status == "ready"

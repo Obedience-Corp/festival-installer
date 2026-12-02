@@ -172,6 +172,7 @@ func newObeyServiceFixture(t *testing.T, version string, supervised bool) obeySe
 		brokenMarker:  filepath.Join(scratch, "daemon.unreadable"),
 		supervised:    supervised,
 	}
+	t.Setenv("SHELL", "/bin/bash")
 	host.publish(version, obeyTarballWith(t, version, f.body(version)))
 	return f
 }
@@ -194,9 +195,45 @@ func (f obeyServiceFake) breakDaemonProbe(t *testing.T) {
 	writeFile(t, f.brokenMarker, "unreadable\n")
 }
 
+// calls splits the fake's log into service calls and provider shim calls and
+// fails on any other line, so neither list can hide an unexpected call.
+func (f obeyServiceFake) calls(t *testing.T) (service, shims []string) {
+	t.Helper()
+	for _, line := range readServiceLog(t, f.logPath) {
+		switch {
+		case strings.HasPrefix(line, "service "):
+			service = append(service, line)
+		case strings.HasPrefix(line, "wrap shims "):
+			shims = append(shims, line)
+		default:
+			t.Fatalf("unexpected obey call %q", line)
+		}
+	}
+	return service, shims
+}
+
 func (f obeyServiceFake) verbs(t *testing.T) []string {
 	t.Helper()
-	return serviceVerbs(readServiceLog(t, f.logPath))
+	service, _ := f.calls(t)
+	return serviceVerbs(service)
+}
+
+func (f obeyServiceFake) shimCalls(t *testing.T) []string {
+	t.Helper()
+	_, shims := f.calls(t)
+	return serviceVerbs(shims)
+}
+
+// ensures is the shim call one installer run makes after obey is in place:
+// with SHELL pinned to bash, every install or update reconciles shell setup
+// once, and that asks obey to ensure the provider shims.
+func (f obeyServiceFake) ensures(runs int) []string {
+	call := "wrap shims ensure --dir " + filepath.Join(f.home, "shims") + " --obey " + filepath.Join(f.home, "bin", "obey") + " --json"
+	out := make([]string, runs)
+	for i := range out {
+		out[i] = call
+	}
+	return out
 }
 
 func wantVerbs(t *testing.T, got, want []string) {
@@ -307,6 +344,7 @@ func TestInstallObey_FreshInstallRunsInstallOnly(t *testing.T) {
 	}
 
 	wantVerbs(t, f.verbs(t), []string{"service install"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(1))
 }
 
 // Installing over a machine that already has a daemon up replaces the binaries
@@ -337,6 +375,7 @@ func TestInstallObey_OverRunningDaemonRestartsIt(t *testing.T) {
 	}
 
 	wantVerbs(t, f.verbs(t), []string{"service install", "service install", "service restart"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(2))
 }
 
 // --no-restart is the flag a caller with live sessions reaches for. The
@@ -377,6 +416,7 @@ func TestInstallObey_OverRunningDaemonNoRestartReportsPending(t *testing.T) {
 	}
 
 	wantVerbs(t, f.verbs(t), []string{"service install", "service install"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(2))
 }
 
 func TestInstallObey_ServiceFailureIsAWarningNotAFailure(t *testing.T) {
@@ -465,6 +505,7 @@ func TestUpdateObey_RestartsByDefault(t *testing.T) {
 	}
 
 	wantVerbs(t, f.verbs(t), []string{"service install", "service install", "service restart"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(2))
 }
 
 // A machine whose daemon is stopped has nothing to restart. The unit refresh is
@@ -504,6 +545,7 @@ func TestUpdateObey_StoppedDaemonIsStartedNotRestarted(t *testing.T) {
 		}
 	}
 	wantVerbs(t, f.verbs(t), []string{"service install", "service install"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(2))
 
 	env := serviceEnvelopeOf(t, out)
 	if len(env.Warnings) != 1 {
@@ -540,12 +582,8 @@ func TestUpdateObey_NoRestartDefers(t *testing.T) {
 		t.Fatalf("expected data.service.deferred true, restarted and started false, got %+v", res.Service)
 	}
 
-	verbs := f.verbs(t)
-	for _, v := range verbs {
-		if v == "service restart" {
-			t.Fatalf("--no-restart must run no restart, log = %v", verbs)
-		}
-	}
+	wantVerbs(t, f.verbs(t), []string{"service install", "service install"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(2))
 
 	env := serviceEnvelopeOf(t, out)
 	if len(env.Warnings) != 1 {
@@ -562,6 +600,7 @@ func TestUpdateObey_CurrentRunsNoServiceVerb(t *testing.T) {
 		t.Fatalf("install obey: %v\n%s", err, errOut)
 	}
 	afterInstall := f.verbs(t)
+	wantVerbs(t, f.shimCalls(t), f.ensures(1))
 
 	out, errOut, err := runInstaller(t, "update", "obey", "--allow-unverified", "--json")
 	if err != nil {
@@ -583,9 +622,10 @@ func TestUpdateObey_CurrentRunsNoServiceVerb(t *testing.T) {
 		t.Fatalf("a current update payload must carry no service key:\n%s", out)
 	}
 
-	if got := f.verbs(t); len(got) != len(afterInstall) {
-		t.Fatalf("service log grew from %v to %v on a current update", afterInstall, got)
-	}
+	wantVerbs(t, f.verbs(t), afterInstall)
+	// A current update still repairs shell setup, which ensures the shims
+	// again; that is the one call it adds.
+	wantVerbs(t, f.shimCalls(t), f.ensures(2))
 }
 
 func TestUninstallObey_UnregistersBeforeRemoving(t *testing.T) {
@@ -598,8 +638,9 @@ func TestUninstallObey_UnregistersBeforeRemoving(t *testing.T) {
 		t.Fatalf("uninstall obey: %v\n%s", err, errOut)
 	}
 
-	lines := readServiceLog(t, f.logPath)
+	lines, _ := f.calls(t)
 	wantVerbs(t, serviceVerbs(lines), []string{"service install", "service uninstall"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(1))
 	if !strings.Contains(lines[1], "present=yes") {
 		t.Fatalf("uninstall ran after the binaries were removed: %q", lines[1])
 	}
@@ -745,6 +786,7 @@ func TestInstallObey_ObeyWithoutTheSupervisedContractRegistersOnAStoppedDaemon(t
 	}
 
 	wantVerbs(t, f.verbs(t), []string{"service install"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(1))
 }
 
 // Over a daemon that is serving, that same obey gets no verb at all. Driving
@@ -793,6 +835,7 @@ func TestInstallObey_ObeyWithoutTheSupervisedContractSkipsOverARunningDaemon(t *
 
 	// Only the first install's verb is in the log; the second ran none.
 	wantVerbs(t, f.verbs(t), []string{"service install"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(2))
 }
 
 // A daemon whose state could not be read may be serving, so the same obey is
@@ -821,6 +864,7 @@ func TestInstallObey_ObeyWithoutTheSupervisedContractSkipsOnAnUnknownDaemon(t *t
 	}
 
 	wantVerbs(t, f.verbs(t), []string{"service install"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(2))
 }
 
 // --no-restart against that obey must not report a deferred restart: the
@@ -858,6 +902,7 @@ func TestInstallObey_ObeyWithoutTheSupervisedContractNeverClaimsDeferred(t *test
 	}
 
 	wantVerbs(t, f.verbs(t), []string{"service install"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(2))
 }
 
 func TestUpdateObey_ObeyWithoutTheSupervisedContractRunsNoServiceVerb(t *testing.T) {
@@ -891,6 +936,7 @@ func TestUpdateObey_ObeyWithoutTheSupervisedContractRunsNoServiceVerb(t *testing
 
 	// Only the install that preceded it, on a machine with no daemon up.
 	wantVerbs(t, f.verbs(t), []string{"service install"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(2))
 }
 
 // A daemon whose state could not be read is not a daemon that was not running.
@@ -931,6 +977,7 @@ func TestInstallObey_UnreadableDaemonStateDefersWithoutClaimingStarted(t *testin
 	}
 
 	wantVerbs(t, f.verbs(t), []string{"service install", "service install"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(2))
 }
 
 // Without --no-restart the same unknown is settled by restarting: the cost of
@@ -968,4 +1015,5 @@ func TestUpdateObey_UnreadableDaemonStateRestartsRatherThanClaimingStarted(t *te
 		t.Fatalf("a completed restart leaves nothing pending, got %v", env.Warnings)
 	}
 	wantVerbs(t, f.verbs(t), []string{"service install", "service install", "service restart"})
+	wantVerbs(t, f.shimCalls(t), f.ensures(2))
 }

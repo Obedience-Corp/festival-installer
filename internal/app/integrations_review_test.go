@@ -115,7 +115,7 @@ func TestIntegrationRootNeverTouchesStateProfilesOrHooks(t *testing.T) {
 	if err := os.WriteFile(profile, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, opts := range []IntegrationOptions{{}, {Check: true}, {Disable: true}, {Enable: true}} {
+	for _, opts := range []IntegrationOptions{{}, {Check: true}, {Disable: true}, {Enable: true}, {KeepPathOrder: true}} {
 		r, err := reconcileIntegrations(context.Background(), opts, 0)
 		if err != nil || r.Ready || r.Changed || len(r.Checks) != 1 || !r.Checks[0].Repairable || !strings.Contains(r.Checks[0].Message, "without sudo") {
 			t.Fatalf("%+v %v", r, err)

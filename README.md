@@ -22,10 +22,12 @@ festival setup integrations                # configure or repair
 festival setup integrations --check --json # inspect readiness
 festival setup integrations --disable      # remember an advanced opt-out
 festival setup integrations --enable       # enable it again
+festival setup integrations --keep-path-order # remove and stop adding the provider block at the end of your startup files; the helper still puts the shims first where it runs (undo: --enable)
 ```
 
 The installer preserves unrelated shell content and custom provider launchers,
-backs up changed startup files, and reports conflicts or unsupported shells.
+backs up changed startup files, and reports each provider command's state and
+unsupported shells. See [docs/automatic-setup.md](docs/automatic-setup.md#provider-commands).
 Existing shells and provider sessions must be reopened/relaunched. Binary
 installation can succeed while integration needs attention; inspect the report
 or retry setup. See [automatic setup](docs/automatic-setup.md) for the API,

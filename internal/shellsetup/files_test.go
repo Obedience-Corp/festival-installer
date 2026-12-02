@@ -138,3 +138,29 @@ func TestWriteRepairsIncompleteBackupBeforeReplacingProfile(t *testing.T) {
 		t.Fatalf("incomplete backup: %q %v", got, err)
 	}
 }
+
+func TestMergeMarkedKeepsMainMergeBehaviour(t *testing.T) {
+	for _, text := range []string{Begin + "\n", End + "\n", Block("one") + Block("two"), End + "\n" + Begin + "\n"} {
+		_, mergeErr := Merge(text, Block("new"))
+		_, markedErr := MergeMarked(text, Begin, End, Block("new"))
+		if mergeErr == nil || markedErr == nil || mergeErr.Error() != markedErr.Error() {
+			t.Fatalf("%q: Merge %v, MergeMarked %v", text, mergeErr, markedErr)
+		}
+	}
+	valid := "# mine\n" + Block("old") + "tail\n"
+	merged, err := Merge(valid, Block("new"))
+	marked, markedErr := MergeMarked(valid, Begin, End, Block("new"))
+	if err != nil || markedErr != nil || merged != marked {
+		t.Fatalf("Merge %q %v, MergeMarked %q %v", merged, err, marked, markedErr)
+	}
+	shim := Marked(ShimBegin, ShimEnd, "shim one")
+	both := "# head\n" + Block("main one") + "# middle\n" + shim + "# tail\n"
+	gotMain, err := Merge(both, Block("main two"))
+	if err != nil || gotMain != "# head\n"+Block("main two")+"# middle\n"+shim+"# tail\n" {
+		t.Fatalf("main replace touched the shim block: %q %v", gotMain, err)
+	}
+	gotShim, err := MergeMarked(both, ShimBegin, ShimEnd, Marked(ShimBegin, ShimEnd, "shim two"))
+	if err != nil || gotShim != "# head\n"+Block("main one")+"# middle\n"+Marked(ShimBegin, ShimEnd, "shim two")+"# tail\n" {
+		t.Fatalf("shim replace touched the main block: %q %v", gotShim, err)
+	}
+}
