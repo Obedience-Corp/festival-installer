@@ -28,6 +28,7 @@ const (
 	shimObeyShellInitFails
 	shimObeyCheckHangs
 	shimObeyOldCheckHangs
+	shimObeyRefuses
 )
 
 type shimFixture struct {
@@ -46,7 +47,9 @@ type shimFixture struct {
 
 func newShimFixture(t *testing.T, shell string, mode shimObeyMode) *shimFixture {
 	t.Helper()
-	return newShimFixtureAt(t, shell, mode, "installer with ' quotes")
+	// A double quote and a space: obey's shims carry both (an apostrophe is
+	// refused, see TestIntegrationShimsUnsupportedPath).
+	return newShimFixtureAt(t, shell, mode, "installer with \" quotes")
 }
 
 func newShimFixtureAt(t *testing.T, shell string, mode shimObeyMode, managedName string) *shimFixture {
@@ -215,6 +218,8 @@ func (f *shimFixture) setObey(mode shimObeyMode) {
 		extra = "'wrap shell-init '*) exit 1 ;;"
 	case shimObeyCheckHangs:
 		check = "\tsleep 60"
+	case shimObeyRefuses:
+		ensure = "\techo '{\"schema_version\":__SCHEMA__,\"command\":\"ensure\",\"ok\":false,\"shims\":[{\"name\":\"claude\",\"status\":\"error\",\"message\":\"refused for a reason the installer does not know\"},{\"name\":\"codex\",\"status\":\"error\",\"message\":\"x\"},{\"name\":\"grok\",\"status\":\"error\",\"message\":\"x\"}]}'\n\texit 1"
 	case shimObeyOldCheckHangs:
 		ensure, check = "\texit 1", "\tsleep 60"
 	}

@@ -438,7 +438,7 @@ func reconcileShell(ctx context.Context, r *IntegrationReport, settings *integra
 		return
 	}
 	if probeWrap {
-		r.providerShimsUnavailable(shell, target.Path, shim.Unavailable, shellsetup.ProviderConflicts(out))
+		r.providerShimsUnavailable(shell, target.Path, shim.Unavailable, shim.Cause, shellsetup.ProviderConflicts(out))
 	}
 	r.add("fresh_shell", "ready", "New terminals load camp, fest and available provider helpers.", target.Path, false)
 }

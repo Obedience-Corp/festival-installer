@@ -72,7 +72,7 @@ shell-integration-container-proof:
     out="$(docker run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/shell-integration.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache bash zsh fish >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run TestZshCompletionPolicyAndLegacyHelper\|TestAppToolDirectorySurvivesShellStartup\|TestShimBlock\|TestProbeShims"' 2>&1)" || { printf '%s\n' "$out"; exit 1; }
     printf '%s\n' "$out"
     names=(TestZshCompletionPolicyAndLegacyHelper TestShimBlockIsPOSIX)
-    for t in TestAppToolDirectorySurvivesShellStartup TestShimBlockWinsOverLaterPathLine TestShimBlockIsInteractiveOnly TestShimBlockSafeWhenDirectoryMissing TestShimBlockIdempotentAcrossNestedStarts TestShimBlockGlobCharactersInDirectory TestProbeShimsResolvesWithoutRunningProviders TestProbeShimsMissingToolPrintsEmptyPath; do
+    for t in TestAppToolDirectorySurvivesShellStartup TestShimBlockWinsOverLaterPathLine TestShimBlockIsInteractiveOnly TestShimBlockSafeWhenDirectoryMissing TestShimBlockIdempotentAcrossNestedStarts TestShimBlockGlobCharactersInDirectory TestShimBlockApostropheDirectory TestProbeShimsResolvesWithoutRunningProviders TestProbeShimsMissingToolPrintsEmptyPath; do
         for s in bash zsh fish; do names+=("$t/$s"); done
     done
     for want in "${names[@]}"; do
@@ -165,6 +165,12 @@ integration-reconcile-container-proof docker_context="":
         TestIntegrationShimsLongFunctionShadowedGetsBlock/bash
         TestIntegrationShimsLongFunctionShadowedGetsBlock/zsh
         TestIntegrationShimsStampStaleIsNotReady/bash
+        TestIntegrationShimsUnsupportedPath/apostrophe/bash
+        TestIntegrationShimsUnsupportedPath/apostrophe/zsh
+        TestIntegrationShimsUnsupportedPath/apostrophe/fish
+        TestIntegrationShimsUnsupportedPath/colon/bash
+        TestIntegrationShimsUnsupportedPath/double_quote/bash
+        TestIntegrationShimsObeyRefusalIsAFinding/bash
         TestIntegrationShimsApplyHangingProbeIsBounded/bash
         TestIntegrationShimsSlowLoginStartGivesPartialCheck/bash
         TestIntegrationShimsBashNonLoginOnlyDefinitions/absolute_alias

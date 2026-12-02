@@ -15,6 +15,8 @@ import (
 const (
 	causeShimsUnsupported = "shims_unsupported"
 	causeShellInit        = "shell_init"
+	causeUnsupportedPath  = "unsupported_path"
+	causeShimsRefused     = "shims_refused"
 	shimsDirName          = "shims"
 	shimsSchemaVersion    = 1
 	shimMarkerPrefix      = "# obey-wrap-shim"
@@ -45,6 +47,7 @@ const (
 	shimsSupported shimsOutcome = iota
 	shimsFailed
 	shimsUnavailable
+	shimsRefused
 	shimsSchemaMismatch
 )
 
@@ -62,6 +65,9 @@ type shimPlan struct {
 	Dir         string
 	Active      bool
 	Unavailable string
+	// Cause names why shims are unavailable when it is the person's setup,
+	// not the obey version: unsupported_path or shims_refused.
+	Cause string
 	// Unknown: the --check call to obey ran out of time, so whether this
 	// obey writes shims, and so which helper text is right, is not known.
 	Unknown bool
@@ -94,6 +100,10 @@ func classifyShimsRun(out string, runErr error) shimsRun {
 		SchemaVersion int   `json:"schema_version"`
 		OK            bool  `json:"ok"`
 		StampCurrent  *bool `json:"stamp_current"`
+		Shims         []struct {
+			Status  string `json:"status"`
+			Message string `json:"message"`
+		} `json:"shims"`
 	}
 	if json.Unmarshal([]byte(strings.TrimSpace(out)), &res) != nil || res.SchemaVersion == 0 {
 		return shimsRun{Outcome: shimsUnavailable, Detail: shortDetail(out, runErr)}
@@ -104,6 +114,9 @@ func classifyShimsRun(out string, runErr error) shimsRun {
 	if runErr != nil || !res.OK {
 		if res.StampCurrent != nil && !*res.StampCurrent {
 			return shimsRun{Outcome: shimsFailed, Detail: stampStaleMessage, StampStale: true}
+		}
+		if refused, detail := allShimsRefused(res.Shims); refused {
+			return shimsRun{Outcome: shimsRefused, Detail: detail}
 		}
 		return shimsRun{Outcome: shimsFailed, Detail: shortDetail(out, runErr)}
 	}
@@ -145,6 +158,9 @@ func (r *IntegrationReport) planShims(ctx context.Context, home, obeyPath string
 	if check {
 		verb = "check"
 	}
+	if what := unsupportedShimPath(obeyPath, dir); what != "" {
+		return shimPlan{Unavailable: "Festival's install path contains " + what + ", which obey's provider shims cannot handle, so a command started through your own alias or function is not wrapped. Festival keeps its shell functions", Cause: causeUnsupportedPath}, true
+	}
 	run, err := runShims(ctx, obeyPath, verb, dir)
 	if err != nil {
 		r.addTimedOut("shims", dir, timedOutMessage)
@@ -173,6 +189,9 @@ func (r *IntegrationReport) planShims(ctx context.Context, home, obeyPath string
 		r.add("shims", "failed", "Provider shims could not be written: "+run.Detail, dir, true)
 		return shimPlan{}, false
 	}
+	if run.Outcome == shimsRefused {
+		return shimPlan{Unavailable: "obey could not write its provider shims (" + run.Detail + "), so a command started through your own alias or function is not wrapped. Festival keeps its shell functions", Cause: causeShimsRefused}, true
+	}
 	if run.Outcome == shimsUnavailable && installerOwnsObey(ctx, obeyPath) {
 		r.add("obey", "upgrade_required", "Update obey: it cannot write provider shims yet. Until then Festival keeps its shell functions.", obeyPath, true)
 		r.Checks[len(r.Checks)-1].Cause = causeShimsUnsupported
@@ -187,7 +206,7 @@ func (r *IntegrationReport) addProvider(c IntegrationCheck, lowersReady bool) {
 	}
 }
 
-func (r *IntegrationReport) providerShimsUnavailable(shell, path, reason string, custom []string) {
+func (r *IntegrationReport) providerShimsUnavailable(shell, path, reason, cause string, custom []string) {
 	own := map[string]bool{}
 	for _, name := range custom {
 		own[name] = true
@@ -197,6 +216,52 @@ func (r *IntegrationReport) providerShimsUnavailable(shell, path, reason string,
 		if own[name] {
 			message = fmt.Sprintf("%s. Your own %s command in %s stays as it is and does not start under obey. To start it under obey now, run obey wrap %s.", reason, name, shell, name)
 		}
-		r.addProvider(IntegrationCheck{ID: "provider_wrapper", Status: "shims_unavailable", Message: message, Path: path, Provider: name}, false)
+		r.addProvider(IntegrationCheck{ID: "provider_wrapper", Status: "shims_unavailable", Message: message, Path: path, Provider: name, Cause: cause}, false)
 	}
+}
+
+// unsupportedShimPath names a character obey refuses in the paths a shim
+// carries (obey internal/ptywrap/shim.go quoteShimPath at 2d68252a: a quote,
+// newline, carriage return or NUL in any path, and a colon in the shim
+// directory, which PATH could not hold), or "" when both paths are usable.
+func unsupportedShimPath(obeyPath, dir string) string {
+	if what := refusedCharacter(obeyPath, false); what != "" {
+		return what
+	}
+	for _, d := range []string{dir, filepath.Join(resolvePath(filepath.Dir(dir)), filepath.Base(dir))} {
+		if what := refusedCharacter(d, true); what != "" {
+			return what
+		}
+	}
+	return ""
+}
+
+func refusedCharacter(path string, dir bool) string {
+	names := []struct{ char, name string }{{"'", "an apostrophe (')"}, {"\n", "a line break"}, {"\r", "a carriage return"}, {"\x00", "a NUL byte"}}
+	if dir {
+		names = append(names, struct{ char, name string }{":", "a colon (:)"})
+	}
+	for _, n := range names {
+		if strings.Contains(path, n.char) {
+			return n.name
+		}
+	}
+	return ""
+}
+
+// allShimsRefused: obey answered, wrote nothing, and gave a reason for every
+// shim; the person's setup, not a passing fault.
+func allShimsRefused(shims []struct {
+	Status  string `json:"status"`
+	Message string `json:"message"`
+}) (bool, string) {
+	if len(shims) == 0 {
+		return false, ""
+	}
+	for _, s := range shims {
+		if s.Status != "error" {
+			return false, ""
+		}
+	}
+	return true, shortDetail(shims[0].Message, nil)
 }

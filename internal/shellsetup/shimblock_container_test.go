@@ -322,3 +322,22 @@ func TestShimBlockGlobCharactersInDirectory(t *testing.T) {
 		})
 	}
 }
+
+// TestShimBlockApostropheDirectory: the installer does not write the block
+// for such a path (obey refuses it), but its quoting is right in each shell.
+func TestShimBlockApostropheDirectory(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		t.Run(shell, func(t *testing.T) {
+			f := newShimShellFixture(t, shell)
+			dir := filepath.Join(f.home, "o'brien shims")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			f.stub(filepath.Join(dir, "claude"), "#!/bin/sh\n# obey-wrap-shim v1\n")
+			f.writeProfile(f.laterPathLine(f.real) + ShimBlock(shell, dir))
+			if got := lastLine(f.run("-ic", f.resolveCommand("claude"))); got != filepath.Join(dir, "claude") {
+				t.Fatalf("claude resolves to %q", got)
+			}
+		})
+	}
+}
