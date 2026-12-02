@@ -44,8 +44,9 @@ starter:
     docker run --rm -v "{{invocation_directory()}}:/src:ro" golang:1.26-alpine sh -c 'cp -a /src /work && cd /work && go test -tags container_fs -run "Test(ExecuteStarter|StarterResult)" ./internal/app'
 
 # Run Go tests in a container on a copy of the source: no home is mounted and no installer code runs on the host.
+# SHELL is bash, as on the CI runner, so shell setup and provider shims run in the same tests there and here.
 go-test-container run="." pkgs="./...":
-    docker run --rm -v "{{invocation_directory()}}:/src:ro" golang:1.26-alpine sh -c 'apk add --no-cache git bash zsh fish >/dev/null && cp -a /src /work && chown -R nobody /work && mkdir -p /tmp/h && chown nobody /tmp/h && su nobody -s /bin/sh -c "cd /work && HOME=/tmp/h GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomod GOFLAGS=-buildvcs=false go test -v -count=1 -run \"{{run}}\" {{pkgs}}"'
+    docker run --rm -v "{{invocation_directory()}}:/src:ro" golang:1.26-alpine sh -c 'apk add --no-cache git bash zsh fish >/dev/null && cp -a /src /work && chown -R nobody /work && mkdir -p /tmp/h && chown nobody /tmp/h && su nobody -s /bin/sh -c "cd /work && SHELL=/bin/bash HOME=/tmp/h GOCACHE=/tmp/gocache GOMODCACHE=/tmp/gomod GOFLAGS=-buildvcs=false go test -v -count=1 -run \"{{run}}\" {{pkgs}}"'
 
 # Pass absolute paths to Linux Camp/Fest binaries for end-to-end onboarding.
 starter-real camp_binary fest_binary:
