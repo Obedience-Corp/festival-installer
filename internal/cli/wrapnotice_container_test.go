@@ -1,0 +1,67 @@
+//go:build !windows && container_fs
+
+package cli_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/Obedience-Corp/festival-installer/internal/cli"
+	errpkg "github.com/Obedience-Corp/festival-installer/internal/errors"
+)
+
+func runAck(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	root := cli.NewSetupCommand()
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(append([]string{"wrap-notice", "ack", "--json"}, args...))
+	err := root.Execute()
+	return out.String(), err
+}
+
+func TestWrapNoticeCLIContainerAckRecordsOnce(t *testing.T) {
+	t.Setenv("FESTIVAL_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	first, err := runAck(t, "--provider", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("first: %s", first)
+	var env struct {
+		OK   bool           `json:"ok"`
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(first), &env); err != nil || !env.OK {
+		t.Fatalf("envelope: %v %s", err, first)
+	}
+	for _, key := range []string{"acknowledged", "reordered", "disabled", "notice"} {
+		if _, ok := env.Data[key]; !ok {
+			t.Fatalf("missing key %s in %s", key, first)
+		}
+	}
+	if !strings.Contains(env.Data["notice"].(string), "festival setup integrations --disable") {
+		t.Fatalf("notice: %v", env.Data["notice"])
+	}
+	second, err := runAck(t, "--provider", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("second: %s", second)
+	if strings.Contains(second, `"notice"`) || !strings.Contains(second, `"acknowledged": []`) {
+		t.Fatalf("told twice: %s", second)
+	}
+}
+
+func TestWrapNoticeCLIContainerRefusesUnknownNames(t *testing.T) {
+	t.Setenv("FESTIVAL_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	for _, args := range [][]string{{"--provider", "claude; rm -rf /"}, {"--file", "relative"}, {}} {
+		if _, err := runAck(t, args...); err == nil || !strings.HasPrefix(errpkg.Code(err), "E_WRAP_NOTICE_") {
+			t.Fatalf("args %v: %v", args, err)
+		}
+	}
+}
