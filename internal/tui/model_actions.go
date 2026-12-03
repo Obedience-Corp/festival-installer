@@ -397,6 +397,9 @@ func runInstall(ctx context.Context, channel string, allowUnverified, force bool
 		if note := app.IntegrationNote(res.Integrations); note != "" {
 			body += "\n" + note + "\n"
 		}
+		if text := tuiWrapNotice(ctx, res.Integrations); text != "" {
+			body += "\n" + text + "\n"
+		}
 		if notice := res.Starter.Notice(); notice != "" {
 			body += "\n" + notice + "\n"
 		}

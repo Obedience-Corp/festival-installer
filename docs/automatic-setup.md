@@ -65,6 +65,47 @@ A cleanup failure is reported with a retry path; binary removal still follows
 the existing uninstall warning contract. Installs without receipts are left alone. Cached helper files, preferences, and
 backups are retained; unrelated configuration is never removed.
 
+## One-time wrap notice
+
+When a person's own `claude`, `codex` or `grok` function or alias is wrapped by a
+provider shim, the report lists the names in `newly_wrapped`. Those names are derived
+from `$FESTIVAL_HOME/shim-state.json` on every report, `--check` included, and are
+empty when automatic integration is disabled or the state file cannot be used.
+
+A startup file whose Festival provider line a repair wrote or moved is different: the
+repair records it in `shim-state.json` under `pending_reordered` (every file it wrote,
+on every exit after the write that can still reach the state file, including a late
+error and a cancelled run). It stays there until it is
+told. A report lists it in `newly_reordered` unless a `provider_wrapper` check for the
+shell it belongs to is `timed_out`, `failed` or `shadowed` (the file is then not yet
+verified): a steady `absolute_path`, `unclassified` or `not_installed` provider says
+nothing about line order and does not hold the notice back. A file that is pending but
+not listable stays pending and is listed by the first later report that verifies it,
+wherever the move was made (`festival update`, the app's setup step, a `--json` run).
+The state write uses its own short bound and survives cancellation; if it still fails,
+`reorder_only` is false. A file already told
+is never recorded again, so a provider installer re-run that moves the line a second
+time stays silent. `--keep-path-order` and `--disable` remove
+the files whose line they take out from `pending_reordered`, and never touch what was
+already told. When `shim-state.json` cannot be used, nothing is recorded or listed. A pending file whose
+startup file no longer holds Festival's provider line (a release without this change can
+remove it) is not listed, and the next writing repair drops it; `--check` only skips it.
+
+`reorder_only` is true when a repair's only change was writing or moving Festival's
+provider PATH line and every file it wrote is either already told or recorded as
+pending by that run. It is false when the move could not be recorded.
+
+`festival setup wrap-notice ack --provider claude --file /path/.zshrc --json` records
+the names as told, under the installer lock (a file moves from `pending_reordered` to
+`notified_reordered`; a file that is not pending when the ack runs inside the lock, for
+example after `--keep-path-order`, is ignored and gets no text), and returns
+`acknowledged`, `reordered`, `disabled` and `notice` for exactly the names it newly
+recorded. Festival App calls it and shows the notice.
+`festival setup integrations`, `festival install` and `festival update` call it only
+when stdin, stdout and stderr are all terminals, without `--json`, and with `CI` unset;
+`festival setup integrations --check` and every other command do not. Opting out never
+clears what was told.
+
 ## Provider commands
 
 With an obey that has `obey wrap shims`, the repair asks obey to write three

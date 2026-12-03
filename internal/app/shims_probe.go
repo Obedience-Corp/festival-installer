@@ -220,6 +220,7 @@ func (sc shimProbeContext) writableProfiles() []string {
 
 func (sc *shimProbeContext) decline(path string) {
 	sc.state.Written = removeString(sc.state.Written, path)
+	sc.state.dropPending(path)
 	sc.state.Declined = addUnique(sc.state.Declined, path)
 }
 
@@ -378,7 +379,9 @@ func (r *IntegrationReport) writeShimBlocks(ctx context.Context, sc *shimProbeCo
 				continue
 			}
 			written = append(written, path)
-			r.Changed = true
+			r.shimLineMoved = true
+			r.movedFiles = append(r.movedFiles, path)
+			r.recordPendingReorder(sc.state, path)
 		}
 		sc.state.Written = addUnique(sc.state.Written, path)
 	}
@@ -494,7 +497,11 @@ func (r *IntegrationReport) reconcileProviders(ctx, phase context.Context, sc sh
 	if !sc.state.KeepPathOrder {
 		rep.Declined = firstDeclined(sc)
 	}
+	verified := !partial
 	for _, c := range providerChecksFor(rep, before, after) {
+		if c.TimedOut || partial || unverifiedProviderStatus(c.Status) {
+			verified = false
+		}
 		if partial {
 			c.TimedOut = true
 			note := partialNote(sc.state.UncheckedStart)
@@ -505,6 +512,7 @@ func (r *IntegrationReport) reconcileProviders(ctx, phase context.Context, sc sh
 		}
 		r.addProvider(c, c.Status == providerShadowed && c.Repairable)
 	}
+	r.verifiedProfiles = append(r.verifiedProfiles, shellProfiles{Profiles: sc.profiles, Verified: verified})
 	return true
 }
 

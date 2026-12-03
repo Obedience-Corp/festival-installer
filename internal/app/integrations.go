@@ -34,15 +34,32 @@ type IntegrationCheck struct {
 }
 
 type IntegrationReport struct {
-	Schema       string             `json:"schema"`
-	Capabilities []string           `json:"capabilities,omitempty"`
-	Shell        string             `json:"shell"`
-	Ready        bool               `json:"ready"`
-	Changed      bool               `json:"changed"`
-	NewTerminal  bool               `json:"new_terminal"`
-	Disabled     bool               `json:"disabled"`
-	Checks       []IntegrationCheck `json:"checks"`
-	runCtx       context.Context
+	Schema         string             `json:"schema"`
+	Capabilities   []string           `json:"capabilities,omitempty"`
+	Shell          string             `json:"shell"`
+	Ready          bool               `json:"ready"`
+	Changed        bool               `json:"changed"`
+	NewTerminal    bool               `json:"new_terminal"`
+	Disabled       bool               `json:"disabled"`
+	Checks         []IntegrationCheck `json:"checks"`
+	NewlyWrapped   []string           `json:"newly_wrapped,omitempty"`
+	NewlyReordered []string           `json:"newly_reordered,omitempty"`
+	ReorderOnly    bool               `json:"reorder_only,omitempty"`
+	runCtx         context.Context
+	shimLineMoved  bool
+	// reorderUnrecorded is set when a line was written that the shim state
+	// could not hold as pending, so the installer cannot promise a notice.
+	reorderUnrecorded bool
+	// movedFiles is every startup file this run wrote.
+	movedFiles       []string
+	verifiedProfiles []shellProfiles
+}
+
+// shellProfiles is one shell's startup files and whether this report verified
+// every provider for that shell.
+type shellProfiles struct {
+	Profiles []string
+	Verified bool
 }
 
 type IntegrationOptions struct {
@@ -62,6 +79,10 @@ type integrationSettings struct {
 
 // checkBudget bounds a whole --check run, which the app gives 10 seconds.
 const checkBudget = 6 * time.Second
+
+// shimStateWriteBudget bounds the write that records a moved startup file. It
+// outlives the run's cancellation: the line is already in the person's file.
+const shimStateWriteBudget = 5 * time.Second
 
 var integrationMu sync.Mutex
 
@@ -181,7 +202,7 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 	} else {
 		reconcileShellTargets(ctx, &r, &settings, home, opts.Check, targets)
 	}
-	shellChanged := r.Changed
+	shellChanged := r.Changed || r.shimLineMoved
 	// Provider hooks remain useful for observation and explicit wrapped launches
 	// even when startup integration is disabled.
 	if ctx.Err() == nil {
@@ -192,22 +213,46 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 	}
 	r.fillNotRun(ctx, targets, !settings.Disabled && shellErr == nil)
 	if !opts.Check {
+		var changed bool
 		data, err := json.MarshalIndent(settings, "", "  ")
-		if err != nil {
-			return r, err
+		if err == nil {
+			changed, err = writeIntegrationSettings(ctx, settingsFile, append(data, '\n'), filepath.Join(home, "backups", "integration"))
 		}
-		changed, err := settingsFile.Write(ctx, append(data, '\n'), filepath.Join(home, "backups", "integration"))
+		// The shim state is written on every exit after a line was written, so
+		// a repair that fails late still leaves the moved file pending.
+		if settings.shim.blocked == "" {
+			settings.shim.dropStalePending()
+		}
+		shimCtx, stopShim := context.WithTimeout(context.WithoutCancel(ctx), shimStateWriteBudget)
+		shimErr := writeProviderShimState(shimCtx, shimFile, settings.shim, home)
+		stopShim()
 		if err != nil {
+			r.foldShimLineMove(false)
 			return r, err
 		}
 		r.Changed = r.Changed || changed
-		if err := writeShimState(ctx, shimFile, settings.shim, home); err != nil {
-			return r, err
+		if shimErr != nil {
+			r.foldShimLineMove(false)
+			return r, shimErr
 		}
 	}
 	r.NewTerminal = shellChanged && !r.Disabled
+	r.foldShimLineMove(true)
+	r.attachWrapNotice(home, settings.Disabled)
 	return r, parent.Err()
 }
+
+func (r *IntegrationReport) foldShimLineMove(finished bool) {
+	r.ReorderOnly = finished && r.shimLineMoved && !r.Changed && !r.reorderUnrecorded
+	r.Changed = r.Changed || r.shimLineMoved
+}
+
+var (
+	writeIntegrationSettings = func(ctx context.Context, f shellsetup.File, data []byte, backupDir string) (bool, error) {
+		return f.Write(ctx, data, backupDir)
+	}
+	writeProviderShimState = writeShimState
+)
 
 // integrationAfterInstall retains a partial report when binary placement
 // succeeded but user configuration could not be completed.

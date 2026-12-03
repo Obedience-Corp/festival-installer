@@ -44,6 +44,7 @@ func (r *IntegrationReport) removeShimBlocks(ctx context.Context, st *shimState,
 		}
 		if next == string(f.Data) {
 			st.Written = removeString(st.Written, path)
+			st.dropPending(path)
 			continue
 		}
 		if check {
@@ -56,6 +57,7 @@ func (r *IntegrationReport) removeShimBlocks(ctx context.Context, st *shimState,
 		}
 		r.Changed = true
 		st.Written = removeString(st.Written, path)
+		st.dropPending(path)
 	}
 }
 

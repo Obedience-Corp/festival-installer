@@ -63,7 +63,7 @@ func NewInstallCommand() *cobra.Command {
 					_ = host
 				}
 			}
-			res, err := app.InstallTarget(cmd.Context(), target, app.InstallOptions{
+			res, err := installTargetFn(cmd.Context(), target, app.InstallOptions{
 				Channel:        channel,
 				Verify:         vo,
 				Force:          force,
@@ -80,6 +80,7 @@ func NewInstallCommand() *cobra.Command {
 					warnings = append(warnings, note)
 				}
 			}
+			tellWrapNotice(cmd.Context(), cmd.ErrOrStderr(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), res.Integrations, ackWrapNoticeFn)
 			if res.SelfSkipped {
 				note := app.SelfSkippedNote(res.SelfPlacement, res.SelfPath)
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "install: "+note)

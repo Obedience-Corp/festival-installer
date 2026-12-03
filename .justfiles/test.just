@@ -251,6 +251,29 @@ uninstall-root-container-proof:
     done
     if grep -q -e '--- SKIP: TestUninstallObeyRemovesProviderShims' <<<"$user"; then echo "a proof test skipped" >&2; exit 1; fi
 
+# Prove the wrap notice code in containers: its pure tests, and the real ack command through the command tree.
+wrap-notice-container-proof docker_context="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    docker=(docker)
+    if [ -n {{quote(docker_context)}} ]; then
+        docker+=(--context {{quote(docker_context)}})
+    fi
+    rm -rf bin/wrap-notice
+    mkdir -p bin/wrap-notice
+    for pkg in app cli tui; do
+      CGO_ENABLED=0 GOOS=linux GOARCH="$(go env GOARCH)" go test -c -tags container_fs -o "bin/wrap-notice/$pkg.test" "./internal/$pkg"
+    done
+    out="$("${docker[@]}" run --rm --tmpfs /tmp:rw,exec,size=256m,mode=1777 -v "$PWD/bin/wrap-notice:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache bash zsh fish git >/dev/null && for t in app cli tui; do echo "== $t"; su nobody -s /bin/sh -c "cd /tmp && /proof/$t.test -test.v -test.count=1 -test.run ^TestWrapNotice" || exit 1; done' 2>&1)" || { printf '%s\n' "$out"; exit 1; }
+    printf '%s\n' "$out"
+    # go test exits 0 when the filter matches nothing, and a skipped test proves nothing.
+    if printf '%s\n' "$out" | grep -q -e '--- SKIP'; then echo "wrap-notice proof: a test was skipped" >&2; exit 1; fi
+    for t in app cli tui; do
+      if ! printf '%s\n' "$out" | awk -v t="== $t" '$0==t{on=1;next} /^== /{on=0} on&&/^--- PASS: TestWrapNotice/{n++} END{exit n==0}'; then
+        echo "wrap-notice proof: no TestWrapNotice test passed in $t" >&2; exit 1
+      fi
+    done
+
 # Prove Festival App resolution, download, journal and swap inside a Linux container.
 app-container-proof:
     #!/usr/bin/env bash
