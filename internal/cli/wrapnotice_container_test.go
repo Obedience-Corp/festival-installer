@@ -56,6 +56,31 @@ func TestWrapNoticeCLIContainerAckRecordsOnce(t *testing.T) {
 	}
 }
 
+func TestWrapNoticeCLIContainerAckFileEnvelope(t *testing.T) {
+	t.Setenv("FESTIVAL_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	first, err := runAck(t, "--file", "/home/u/.zshrc", "--provider", "grok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("file envelope: %s", first)
+	var env struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Acknowledged []string `json:"acknowledged"`
+			Reordered    []string `json:"reordered"`
+			Disabled     bool     `json:"disabled"`
+			Notice       string   `json:"notice"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(first), &env); err != nil || !env.OK {
+		t.Fatalf("envelope: %v %s", err, first)
+	}
+	if len(env.Data.Reordered) != 1 || env.Data.Reordered[0] != "/home/u/.zshrc" || len(env.Data.Acknowledged) != 1 || !strings.Contains(env.Data.Notice, "Festival moved its line in `/home/u/.zshrc`") {
+		t.Fatalf("data: %+v", env.Data)
+	}
+}
+
 func TestWrapNoticeCLIContainerRefusesUnknownNames(t *testing.T) {
 	t.Setenv("FESTIVAL_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
