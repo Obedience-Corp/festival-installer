@@ -218,6 +218,9 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 		}
 		// The shim state is written on every exit after a line was written, so
 		// a repair that fails late still leaves the moved file pending.
+		if settings.shim.blocked == "" {
+			settings.shim.dropStalePending()
+		}
 		shimCtx, stopShim := context.WithTimeout(context.WithoutCancel(ctx), shimStateWriteBudget)
 		shimErr := writeProviderShimState(shimCtx, shimFile, settings.shim, home)
 		stopShim()

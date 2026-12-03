@@ -36,6 +36,7 @@ func TestWrapNoticeWrappedProvidersKeepsOnlyWrappedCustom(t *testing.T) {
 }
 
 func TestWrapNoticeNewlyWrappedSubtractsTold(t *testing.T) {
+	assumeShimLines(t)
 	checks := []IntegrationCheck{
 		wrapCheck("claude", "wrapped_custom", true, false, ""),
 		wrapCheck("codex", "wrapped_custom", true, false, ""),
@@ -90,6 +91,7 @@ func TestWrapNoticeUnverifiedChecksNeverCount(t *testing.T) {
 }
 
 func TestWrapNoticeListableReorderedRejectsBadPathsAndUnverifiedShells(t *testing.T) {
+	assumeShimLines(t)
 	pending := []string{"relative", "/home/a/`x`", "/home/a/\x1b[31m", "/" + strings.Repeat("a", 5000), "/home/a/.zshrc", "/home/a/.bashrc", "/home/a/.profile"}
 	r := IntegrationReport{verifiedProfiles: []shellProfiles{
 		{Profiles: []string{"relative", "/home/a/`x`", "/home/a/\x1b[31m", "/" + strings.Repeat("a", 5000), "/home/a/.zshrc"}, Verified: true},
@@ -245,4 +247,13 @@ func TestWrapNoticeRecordPendingNamesEveryFileAndRefusesWhatItCannotHold(t *test
 	if changed.ReorderOnly {
 		t.Error("a move with another change is not reorder_only")
 	}
+}
+
+// assumeShimLines stands in for the startup files of the synthetic paths some
+// tests use; the tests that read real files do not call it.
+func assumeShimLines(t *testing.T) {
+	t.Helper()
+	saved := holdsShimLine
+	holdsShimLine = func(string) bool { return true }
+	t.Cleanup(func() { holdsShimLine = saved })
 }

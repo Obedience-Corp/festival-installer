@@ -90,11 +90,34 @@ func (r *IntegrationReport) recordPendingReorder(st *shimState, path string) {
 	st.PendingReordered = addUnique(st.PendingReordered, path)
 }
 
+// holdsShimLine tells whether a startup file still holds Festival's provider
+// line. A release without pending_reordered can remove or rewrite it.
+var holdsShimLine = shimLineOnDisk
+
+func shimLineOnDisk(path string) bool {
+	f, err := shellsetup.Read(path)
+	if err != nil || !f.Exists {
+		return false
+	}
+	present, _, err := shellsetup.ShimAtEnd(string(f.Data), isFishProfile(path))
+	return err == nil && present
+}
+
+// dropStalePending forgets pending files that no longer hold the line, so a
+// writing repair never tells about a line that is gone.
+func (s *shimState) dropStalePending() {
+	for _, path := range slices.Clone(s.PendingReordered) {
+		if !holdsShimLine(path) {
+			s.dropPending(path)
+		}
+	}
+}
+
 // listableReordered keeps the pending files whose shell this report verified.
 func (r *IntegrationReport) listableReordered(pending []string) []string {
 	var out []string
 	for _, path := range pending {
-		if !validWrapNoticeFile(path) {
+		if !validWrapNoticeFile(path) || !holdsShimLine(path) {
 			continue
 		}
 		for _, sp := range r.verifiedProfiles {

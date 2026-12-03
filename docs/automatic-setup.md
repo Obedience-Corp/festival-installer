@@ -74,18 +74,22 @@ empty when automatic integration is disabled or the state file cannot be used.
 
 A startup file whose Festival provider line a repair wrote or moved is different: the
 repair records it in `shim-state.json` under `pending_reordered` (every file it wrote,
-on every exit after the write, including a late error). It stays there until it is
+on every exit after the write that can still reach the state file, including a late
+error and a cancelled run). It stays there until it is
 told. A report lists it in `newly_reordered` unless a `provider_wrapper` check for the
 shell it belongs to is `timed_out`, `failed` or `shadowed` (the file is then not yet
 verified): a steady `absolute_path`, `unclassified` or `not_installed` provider says
 nothing about line order and does not hold the notice back. A file that is pending but
 not listable stays pending and is listed by the first later report that verifies it,
 wherever the move was made (`festival update`, the app's setup step, a `--json` run).
-The state is written even when the run is cancelled after the move. A file already told
+The state write uses its own short bound and survives cancellation; if it still fails,
+`reorder_only` is false. A file already told
 is never recorded again, so a provider installer re-run that moves the line a second
 time stays silent. `--keep-path-order` and `--disable` remove
 the files whose line they take out from `pending_reordered`, and never touch what was
-already told. When `shim-state.json` cannot be used, nothing is recorded or listed.
+already told. When `shim-state.json` cannot be used, nothing is recorded or listed. A pending file whose
+startup file no longer holds Festival's provider line (a release without this change can
+remove it) is not listed, and the next writing repair drops it; `--check` only skips it.
 
 `reorder_only` is true when a repair's only change was writing or moving Festival's
 provider PATH line and every file it wrote is either already told or recorded as

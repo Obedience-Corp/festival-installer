@@ -13,6 +13,16 @@ import (
 	"golang.org/x/term"
 )
 
+// Seams for the commands that tell the wrap notice, so a test can run the real
+// command and count what it asks the installer to record.
+var (
+	installTargetFn                         = app.InstallTarget
+	updateFestivalFn                        = app.UpdateFestival
+	updateObeyFn                            = app.UpdateObey
+	reconcileIntegrationsFn                 = app.ReconcileIntegrations
+	ackWrapNoticeFn         wrapNoticeAcker = app.AcknowledgeWrapNotice
+)
+
 type wrapNoticeAcker func(context.Context, app.WrapNoticeRequest) (app.WrapNoticeAck, error)
 
 func newWrapNoticeCommand(ack wrapNoticeAcker) *cobra.Command {

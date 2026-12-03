@@ -77,7 +77,7 @@ func NewUpdateCommand() *cobra.Command {
 					return err
 				}
 			}
-			res, warning, err := app.UpdateFestival(cmd.Context(), app.UpdateOptions{
+			res, warning, err := updateFestivalFn(cmd.Context(), app.UpdateOptions{
 				ChannelOverride: channel,
 				Verify:          vo,
 				Force:           force,
@@ -90,7 +90,7 @@ func NewUpdateCommand() *cobra.Command {
 				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "update: "+warning)
 				warnings = []string{warning}
 			}
-			tellWrapNotice(cmd.Context(), cmd.ErrOrStderr(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), res.Integrations, app.AcknowledgeWrapNotice)
+			tellWrapNotice(cmd.Context(), cmd.ErrOrStderr(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), res.Integrations, ackWrapNoticeFn)
 			if asJSON {
 				return jsonout.Success(cmd.OutOrStdout(), "update", res, warnings)
 			}
@@ -119,7 +119,7 @@ func runUpdateObey(cmd *cobra.Command, channel string, vo source.VerifyOptions, 
 			return err
 		}
 	}
-	res, warning, err := app.UpdateObey(cmd.Context(), app.UpdateOptions{
+	res, warning, err := updateObeyFn(cmd.Context(), app.UpdateOptions{
 		ChannelOverride: channel,
 		Verify:          vo,
 		NoRestart:       noRestart,
@@ -132,7 +132,7 @@ func runUpdateObey(cmd *cobra.Command, channel string, vo source.VerifyOptions, 
 		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "update: "+warning)
 		warnings = []string{warning}
 	}
-	tellWrapNotice(cmd.Context(), cmd.ErrOrStderr(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), res.Integrations, app.AcknowledgeWrapNotice)
+	tellWrapNotice(cmd.Context(), cmd.ErrOrStderr(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), res.Integrations, ackWrapNoticeFn)
 	if asJSON {
 		return jsonout.Success(cmd.OutOrStdout(), "update", res, warnings)
 	}

@@ -72,7 +72,7 @@ func newIntegrationsCommand() *cobra.Command {
 		Long:  "Configure camp/fest shell helpers and Obey wrapping, preserving unrelated settings. Existing terminals need reopening. Use --check for read-only inspection or --disable to remove owned startup blocks and remember the opt-out.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			report, err := app.ReconcileIntegrations(cmd.Context(), opts)
+			report, err := reconcileIntegrationsFn(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
@@ -85,7 +85,7 @@ func newIntegrationsCommand() *cobra.Command {
 				}
 			}
 			if !opts.Check {
-				tellWrapNotice(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), &report, app.AcknowledgeWrapNotice)
+				tellWrapNotice(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), &report, ackWrapNoticeFn)
 			}
 			if report.Ready {
 				_, err = fmt.Fprintln(cmd.OutOrStdout(), "Terminal setup is ready. Open a new terminal to use newly configured helpers.")

@@ -141,7 +141,9 @@ func TestIntegrationWrapNoticeSurvivesAnOlderInstallerRewrite(t *testing.T) {
 	if err := os.WriteFile(settingsPath, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	before := stateBytes(t, managed)
+	if !slices.Equal(anyStrings(stateDoc(t, managed)["notified_wrapped"]), []string{"claude"}) {
+		t.Fatal("premise: the ack did not record claude in shim-state.json")
+	}
 	var old struct {
 		Disabled bool     `json:"disabled"`
 		Files    []string `json:"files,omitempty"`
@@ -157,8 +159,8 @@ func TestIntegrationWrapNoticeSurvivesAnOlderInstallerRewrite(t *testing.T) {
 	if strings.Contains(string(rewritten), "zz_unknown") {
 		t.Fatal("premise: the older rewrite should erase unknown keys")
 	}
-	if !slices.Equal(before, stateBytes(t, managed)) {
-		t.Fatal("shim-state.json changed")
+	if raw2, _ := os.ReadFile(settingsPath); strings.Contains(string(raw2), "zz_unknown") {
+		t.Fatal("premise: integrations.json still holds the unknown key")
 	}
 	again, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: "zsh"})
 	if err != nil || len(again.NewlyWrapped) != 0 {
@@ -168,6 +170,18 @@ func TestIntegrationWrapNoticeSurvivesAnOlderInstallerRewrite(t *testing.T) {
 	if err != nil || len(ack.Acknowledged) != 0 {
 		t.Fatalf("recorded again: %+v %v", ack, err)
 	}
+	if !slices.Equal(anyStrings(stateDoc(t, managed)["notified_wrapped"]), []string{"claude"}) {
+		t.Fatal("the repair after the downgrade rewrite lost notified_wrapped from shim-state.json")
+	}
+}
+
+func stateDoc(t *testing.T, managed string) map[string]any {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal(stateBytes(t, managed), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
 }
 
 func TestIntegrationWrapNoticeUnusableStateReportsNothing(t *testing.T) {
@@ -228,6 +242,18 @@ func TestIntegrationWrapNoticeOptOutAndReenable(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(managed, "shim-state.json")); !os.IsNotExist(err) {
 		t.Fatalf("an opted-out acknowledgement wrote state: %v", err)
+	}
+	// A disabled repair emits no provider_wrapper check, so the report above
+	// cannot show the guard in attachWrapNotice; a report that still carries a
+	// wrapped_custom check must list nothing while integration is disabled.
+	carried := IntegrationReport{Checks: []IntegrationCheck{{ID: "provider_wrapper", Status: "wrapped_custom", Provider: "claude", OwnDefinition: true}}}
+	carried.attachWrapNotice(managed, true)
+	if len(carried.NewlyWrapped) != 0 {
+		t.Fatalf("attachWrapNotice listed %v while disabled", carried.NewlyWrapped)
+	}
+	carried.attachWrapNotice(managed, false)
+	if !slices.Equal(carried.NewlyWrapped, []string{"claude"}) {
+		t.Fatalf("premise: the same report lists claude when enabled: %v", carried.NewlyWrapped)
 	}
 	if _, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: "bash", Enable: true}); err != nil {
 		t.Fatal(err)
@@ -397,6 +423,7 @@ func verifiedFor(files ...string) []shellProfiles {
 }
 
 func TestIntegrationWrapNoticeReorderIsKeyedByFile(t *testing.T) {
+	assumeShimLines(t)
 	home := t.TempDir()
 	t.Setenv("FESTIVAL_HOME", home)
 	ctx := context.Background()
@@ -476,6 +503,7 @@ func TestIntegrationWrapNoticeGrokRerunSequence(t *testing.T) {
 }
 
 func TestIntegrationWrapNoticeGrokRerunIsNotToldAgain(t *testing.T) {
+	assumeShimLines(t)
 	home := t.TempDir()
 	t.Setenv("FESTIVAL_HOME", home)
 	ctx := context.Background()
@@ -599,6 +627,7 @@ func TestIntegrationWrapNoticeSurvivesTheSiblingsTypedRewrite(t *testing.T) {
 }
 
 func TestIntegrationWrapNoticeReorderedOverOwnDefinitionIsOneNotice(t *testing.T) {
+	assumeShimLines(t)
 	home := t.TempDir()
 	t.Setenv("FESTIVAL_HOME", home)
 	ctx := context.Background()

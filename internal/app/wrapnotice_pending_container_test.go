@@ -325,3 +325,65 @@ func TestIntegrationWrapNoticeAckIgnoresAFileThatIsNotPending(t *testing.T) {
 		t.Fatalf("a file that was not pending was recorded as told: %s", got)
 	}
 }
+
+func TestIntegrationWrapNoticeStalePendingFileIsNotListedAndIsDropped(t *testing.T) {
+	f := movedFixture(t, "zsh")
+	ctx := context.Background()
+	moved := repairOK(t, "zsh")
+	if !slices.Equal(moved.NewlyReordered, f.movedFiles()) {
+		t.Fatalf("premise: %v", moved.NewlyReordered)
+	}
+	// A release without pending_reordered removes Festival's line and leaves
+	// the pending entry (and its own record of the file) behind.
+	block := shellsetup.ShimBlock("zsh", f.shims)
+	if !strings.Contains(f.readRC(), block) {
+		t.Fatal("premise: the block is not in the profile")
+	}
+	f.writeRC(strings.Replace(f.readRC(), block, "", 1))
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(stateBytes(t, f.managed), &doc); err != nil {
+		t.Fatal(err)
+	}
+	delete(doc, "written")
+	doc["declined"], _ = json.Marshal(f.movedFiles())
+	raw, _ := json.Marshal(doc)
+	if err := os.WriteFile(filepath.Join(f.managed, "shim-state.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: "zsh", Check: true})
+	if err != nil || len(check.NewlyReordered) != 0 {
+		t.Fatalf("--check listed a file that no longer holds the line: %v %v", check.NewlyReordered, err)
+	}
+	if got := pendingInState(t, f.managed); !slices.Equal(got, f.movedFiles()) {
+		t.Fatalf("--check must only skip the file, not drop it: %v", got)
+	}
+	repair, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: "zsh", KeepPathOrder: false})
+	if err != nil || len(repair.NewlyReordered) != 0 {
+		t.Fatalf("the repair listed a file that no longer holds the line: %v %v", repair.NewlyReordered, err)
+	}
+	if got := pendingInState(t, f.managed); len(got) != 0 {
+		t.Fatalf("a writing repair did not drop the stale file: %v", got)
+	}
+	ack, err := AcknowledgeWrapNotice(ctx, WrapNoticeRequest{Files: f.movedFiles()})
+	if err != nil || len(ack.Reordered) != 0 {
+		t.Fatalf("a stale file was acknowledged: %+v %v", ack, err)
+	}
+}
+
+func TestIntegrationWrapNoticeListingNeedsTheLineOnDisk(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FESTIVAL_HOME", home)
+	with := filepath.Join(home, ".with")
+	without := filepath.Join(home, ".without")
+	block := shellsetup.ShimBlock("zsh", filepath.Join(home, "shims"))
+	if err := os.WriteFile(with, []byte("export A=1\n"+block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(without, []byte("export A=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := IntegrationReport{verifiedProfiles: verifiedFor(with, without)}
+	if got := r.listableReordered([]string{with, without}); !slices.Equal(got, []string{with}) {
+		t.Fatalf("listable = %v, want only the file that holds the line", got)
+	}
+}
