@@ -273,10 +273,19 @@ func (r *IntegrationReport) attachWrapNotice(home string, disabled bool) {
 	}
 	st, err := readWrapNoticeFile(home)
 	if err != nil {
+		r.ReorderOnly = false
 		return
 	}
 	r.NewlyWrapped = newlyWrapped(r.Checks, st.wrapped)
 	r.NewlyReordered = without(r.listableReordered(st.pending), st.reordered)
+	// Silence only when every file this run wrote is already told or is told
+	// by this very report; otherwise today's generic notice shows now.
+	for _, path := range r.movedFiles {
+		if !slices.Contains(st.reordered, path) && !slices.Contains(r.NewlyReordered, path) {
+			r.ReorderOnly = false
+			break
+		}
+	}
 }
 
 func AcknowledgeWrapNotice(ctx context.Context, req WrapNoticeRequest) (WrapNoticeAck, error) {

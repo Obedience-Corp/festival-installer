@@ -380,6 +380,7 @@ func (r *IntegrationReport) writeShimBlocks(ctx context.Context, sc *shimProbeCo
 			}
 			written = append(written, path)
 			r.shimLineMoved = true
+			r.movedFiles = append(r.movedFiles, path)
 			r.recordPendingReorder(sc.state, path)
 		}
 		sc.state.Written = addUnique(sc.state.Written, path)

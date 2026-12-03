@@ -50,7 +50,9 @@ type IntegrationReport struct {
 	// reorderUnrecorded is set when a line was written that the shim state
 	// could not hold as pending, so the installer cannot promise a notice.
 	reorderUnrecorded bool
-	verifiedProfiles  []shellProfiles
+	// movedFiles is every startup file this run wrote.
+	movedFiles       []string
+	verifiedProfiles []shellProfiles
 }
 
 // shellProfiles is one shell's startup files and whether this report verified

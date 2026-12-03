@@ -162,6 +162,9 @@ func TestIntegrationWrapNoticeTimedOutMoveStaysPendingUntilVerified(t *testing.T
 	if len(timed.NewlyReordered) != 0 {
 		t.Fatalf("an unverified move was listed: %v", timed.NewlyReordered)
 	}
+	if timed.ReorderOnly {
+		t.Fatal("a move that is pending but not listable must not be silent: reorder_only must be false so today's toast shows")
+	}
 	if got := pendingInState(t, f.managed); !slices.Equal(sorted(got), f.movedFiles()) {
 		t.Fatalf("the unverified move was not kept pending: %v", got)
 	}
@@ -385,5 +388,47 @@ func TestIntegrationWrapNoticeListingNeedsTheLineOnDisk(t *testing.T) {
 	r := IntegrationReport{verifiedProfiles: verifiedFor(with, without)}
 	if got := r.listableReordered([]string{with, without}); !slices.Equal(got, []string{with}) {
 		t.Fatalf("listable = %v, want only the file that holds the line", got)
+	}
+}
+
+func TestIntegrationWrapNoticeReorderOnlyNeedsEveryMovedFileTold(t *testing.T) {
+	assumeShimLines(t)
+	const told, fresh = "/home/a/.zshrc", "/home/a/.bashrc"
+	rows := []struct {
+		name     string
+		verified bool
+		moved    []string
+		pending  []string
+		notified string
+		want     bool
+	}{
+		{"moved file listed in this report", true, []string{fresh}, []string{fresh}, "", true},
+		{"moved file pending but its shell is shadowed, failed or timed out", false, []string{fresh}, []string{fresh}, "", false},
+		{"moved file already told, shell unverified", false, []string{told}, nil, told, true},
+		{"one told, one pending and unlisted", false, []string{told, fresh}, []string{fresh}, told, false},
+		{"one told, one listed", true, []string{told, fresh}, []string{fresh}, told, true},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("FESTIVAL_HOME", home)
+			doc := map[string]any{"schema_version": 1, "pending_reordered": row.pending}
+			if row.notified != "" {
+				doc["notified_reordered"] = []string{row.notified}
+			}
+			raw, _ := json.Marshal(doc)
+			if err := os.WriteFile(filepath.Join(home, "shim-state.json"), raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r := IntegrationReport{shimLineMoved: true, movedFiles: row.moved, verifiedProfiles: []shellProfiles{{Profiles: row.moved, Verified: row.verified}}}
+			r.foldShimLineMove(true)
+			if !r.ReorderOnly {
+				t.Fatal("premise: the fold says reorder_only")
+			}
+			r.attachWrapNotice(home, false)
+			if r.ReorderOnly != row.want {
+				t.Fatalf("reorder_only = %v, want %v (listed %v)", r.ReorderOnly, row.want, r.NewlyReordered)
+			}
+		})
 	}
 }
