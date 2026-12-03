@@ -208,7 +208,13 @@ func TestIntegrationWrapNoticeKeepPathOrderAndDisableClearPending(t *testing.T) 
 			f := movedFixture(t, "zsh")
 			ctx := context.Background()
 			moved := repairOK(t, "zsh")
-			if _, err := AcknowledgeWrapNotice(ctx, WrapNoticeRequest{Files: []string{"/home/other/.profile"}}); err != nil {
+			var doc map[string]json.RawMessage
+			if err := json.Unmarshal(stateBytes(t, f.managed), &doc); err != nil {
+				t.Fatal(err)
+			}
+			doc["notified_reordered"] = json.RawMessage(`["/home/other/.profile"]`)
+			seeded, _ := json.Marshal(doc)
+			if err := os.WriteFile(filepath.Join(f.managed, "shim-state.json"), seeded, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(moved.NewlyReordered, f.movedFiles()) {
@@ -245,5 +251,77 @@ func TestIntegrationWrapNoticeUnusableStateRecordsNothing(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(statePath); string(after) != bad {
 		t.Fatalf("the state file was rewritten: %s", after)
+	}
+}
+
+func TestIntegrationWrapNoticeAbsolutePathProviderStillLists(t *testing.T) {
+	f := newShimFixture(t, "zsh", shimObeySupported)
+	f.writeRC(f.pathLine(f.real) + "alias claude=\"" + filepath.Join(f.real, "claude") + "\"\n")
+	ctx := context.Background()
+	if _, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: "zsh"}); err != nil {
+		t.Fatal(err)
+	}
+	f.appendRC(f.pathLine(f.lateBin("grok")))
+	r, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: "zsh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := providerCheck(t, r, "claude"); c.Status != providerAbsolute {
+		t.Fatalf("premise: claude %+v", c)
+	}
+	if g := providerCheck(t, r, "grok"); g.Status != providerReordered {
+		t.Fatalf("premise: grok %+v", g)
+	}
+	if !r.ReorderOnly || !slices.Equal(r.NewlyReordered, f.movedFiles()) {
+		t.Fatalf("a steady absolute_path provider hides the move: reorder_only=%v listed=%v", r.ReorderOnly, r.NewlyReordered)
+	}
+	again, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: "zsh"})
+	if err != nil || !slices.Equal(again.NewlyReordered, f.movedFiles()) {
+		t.Fatalf("the file must stay listed until told: %v %v", again.NewlyReordered, err)
+	}
+}
+
+func TestIntegrationWrapNoticeCancelledRunStillRecordsTheMove(t *testing.T) {
+	f := movedFixture(t, "zsh")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	starts := 0
+	saved := beforeProbeStart
+	t.Cleanup(func() { beforeProbeStart = saved })
+	beforeProbeStart = func(string) {
+		starts++
+		if starts == 2 {
+			cancel()
+		}
+	}
+	r, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: "zsh"})
+	if err == nil || r.ReorderOnly {
+		t.Fatalf("premise: the cancelled run must return its error and not claim reorder_only: %+v %v", r, err)
+	}
+	if !strings.Contains(f.readRC(), shellsetup.ShimBlock("zsh", f.shims)) {
+		t.Fatal("premise: the line was not written before the cancellation")
+	}
+	if got := pendingInState(t, f.managed); !slices.Equal(got, f.movedFiles()) {
+		t.Fatalf("a cancelled run lost the moved file: %v", got)
+	}
+	beforeProbeStart = saved
+	if next := repairOK(t, "zsh"); !slices.Equal(next.NewlyReordered, f.movedFiles()) {
+		t.Fatalf("the next report did not list it: %v", next.NewlyReordered)
+	}
+}
+
+func TestIntegrationWrapNoticeAckIgnoresAFileThatIsNotPending(t *testing.T) {
+	f := movedFixture(t, "zsh")
+	ctx := context.Background()
+	repairOK(t, "zsh")
+	if _, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: "zsh", KeepPathOrder: true}); err != nil {
+		t.Fatal(err)
+	}
+	ack, err := AcknowledgeWrapNotice(ctx, WrapNoticeRequest{Files: f.movedFiles()})
+	if err != nil || len(ack.Reordered) != 0 || ack.Notice != "" {
+		t.Fatalf("an ack after --keep-path-order told about a line that is gone: %+v %v", ack, err)
+	}
+	if got := string(stateBytes(t, f.managed)); strings.Contains(got, "notified_reordered") {
+		t.Fatalf("a file that was not pending was recorded as told: %s", got)
 	}
 }

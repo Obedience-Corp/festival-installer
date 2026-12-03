@@ -498,7 +498,7 @@ func (r *IntegrationReport) reconcileProviders(ctx, phase context.Context, sc sh
 	}
 	verified := !partial
 	for _, c := range providerChecksFor(rep, before, after) {
-		if c.TimedOut || partial || !listableProviderStatus(c.Status) {
+		if c.TimedOut || partial || unverifiedProviderStatus(c.Status) {
 			verified = false
 		}
 		if partial {

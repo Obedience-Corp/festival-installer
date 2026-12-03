@@ -78,6 +78,10 @@ type integrationSettings struct {
 // checkBudget bounds a whole --check run, which the app gives 10 seconds.
 const checkBudget = 6 * time.Second
 
+// shimStateWriteBudget bounds the write that records a moved startup file. It
+// outlives the run's cancellation: the line is already in the person's file.
+const shimStateWriteBudget = 5 * time.Second
+
 var integrationMu sync.Mutex
 
 // ReconcileIntegrations is shared by the desktop sidecar and CLI lifecycle.
@@ -214,7 +218,9 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 		}
 		// The shim state is written on every exit after a line was written, so
 		// a repair that fails late still leaves the moved file pending.
-		shimErr := writeProviderShimState(ctx, shimFile, settings.shim, home)
+		shimCtx, stopShim := context.WithTimeout(context.WithoutCancel(ctx), shimStateWriteBudget)
+		shimErr := writeProviderShimState(shimCtx, shimFile, settings.shim, home)
+		stopShim()
 		if err != nil {
 			r.foldShimLineMove(false)
 			return r, err

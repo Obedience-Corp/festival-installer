@@ -5,6 +5,8 @@ package cli_test
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -57,8 +59,12 @@ func TestWrapNoticeCLIContainerAckRecordsOnce(t *testing.T) {
 }
 
 func TestWrapNoticeCLIContainerAckFileEnvelope(t *testing.T) {
-	t.Setenv("FESTIVAL_HOME", t.TempDir())
+	managed := t.TempDir()
+	t.Setenv("FESTIVAL_HOME", managed)
 	t.Setenv("HOME", t.TempDir())
+	if err := os.WriteFile(filepath.Join(managed, "shim-state.json"), []byte(`{"schema_version":1,"pending_reordered":["/home/u/.zshrc"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	first, err := runAck(t, "--file", "/home/u/.zshrc", "--provider", "grok")
 	if err != nil {
 		t.Fatal(err)

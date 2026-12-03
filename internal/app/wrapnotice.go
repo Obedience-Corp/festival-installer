@@ -67,12 +67,12 @@ func wrappedProviders(checks []IntegrationCheck) []string {
 	return out
 }
 
-func listableProviderStatus(status string) bool {
-	switch status {
-	case providerReady, providerWrapped, providerReordered, providerNotInstalled:
-		return true
-	}
-	return false
+// unverifiedProviderStatus is a provider_wrapper status that stops a moved
+// file from being listed: shadowed means something runs ahead of Festival's
+// line again, failed means the check did not finish. The others (absolute_path,
+// unclassified, not_installed, shims_unavailable) say nothing about line order.
+func unverifiedProviderStatus(status string) bool {
+	return status == providerShadowed || status == "failed"
 }
 
 // recordPendingReorder keeps a file Festival just wrote in the shim state as
@@ -116,6 +116,16 @@ func without(values, have []string) []string {
 	var out []string
 	for _, v := range values {
 		if !slices.Contains(have, v) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func intersect(values, have []string) []string {
+	var out []string
+	for _, v := range values {
+		if slices.Contains(have, v) {
 			out = append(out, v)
 		}
 	}
@@ -300,7 +310,7 @@ func AcknowledgeWrapNotice(ctx context.Context, req WrapNoticeRequest) (WrapNoti
 		return ack, err
 	}
 	newProviders := without(providers, st.wrapped)
-	newFiles := without(files, st.reordered)
+	newFiles := without(intersect(files, st.pending), st.reordered)
 	if len(newProviders)+len(newFiles) == 0 {
 		return ack, nil
 	}
