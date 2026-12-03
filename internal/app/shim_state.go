@@ -12,6 +12,8 @@ import (
 const (
 	shimStateName          = "shim-state.json"
 	shimStateSchemaVersion = 1
+
+	pendingReorderedKey = "pending_reordered"
 )
 
 // shimState lives in its own file because released installers rewrite
@@ -25,6 +27,9 @@ type shimState struct {
 	// UncheckedStart is the bash start ("-ic" or "-lic") the last run could
 	// not finish; the next run probes it first.
 	UncheckedStart string
+	// PendingReordered lists startup files whose provider line Festival wrote
+	// or moved and that the person has not yet been told about.
+	PendingReordered []string
 	extra          map[string]json.RawMessage
 	blocked        string
 }
@@ -34,7 +39,7 @@ func (s *shimState) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	known := map[string]any{"schema_version": &s.SchemaVersion, "written": &s.Written, "declined": &s.Declined, "keep_path_order": &s.KeepPathOrder, "bash_start_unchecked": &s.UncheckedStart}
+	known := map[string]any{"schema_version": &s.SchemaVersion, "written": &s.Written, "declined": &s.Declined, "keep_path_order": &s.KeepPathOrder, "bash_start_unchecked": &s.UncheckedStart, pendingReorderedKey: &s.PendingReordered}
 	for key, dst := range known {
 		if value, ok := raw[key]; ok {
 			if err := json.Unmarshal(value, dst); err != nil {
@@ -65,11 +70,14 @@ func (s shimState) MarshalJSON() ([]byte, error) {
 	if s.UncheckedStart != "" {
 		out["bash_start_unchecked"] = s.UncheckedStart
 	}
+	if len(s.PendingReordered) > 0 {
+		out[pendingReorderedKey] = s.PendingReordered
+	}
 	return json.Marshal(out)
 }
 
 func (s shimState) empty() bool {
-	return len(s.Written) == 0 && len(s.Declined) == 0 && !s.KeepPathOrder && s.UncheckedStart == "" && len(s.extra) == 0
+	return len(s.Written) == 0 && len(s.Declined) == 0 && !s.KeepPathOrder && s.UncheckedStart == "" && len(s.PendingReordered) == 0 && len(s.extra) == 0
 }
 
 func readShimState(path string) (shellsetup.File, shimState, error) {
@@ -109,4 +117,24 @@ func removeString(values []string, value string) []string {
 		}
 	}
 	return out
+}
+
+// dropPending forgets a file whose provider line is gone: there is nothing
+// left to tell the person about. It never touches notified_reordered.
+func (s *shimState) dropPending(path string) {
+	s.PendingReordered = removeString(s.PendingReordered, path)
+}
+
+// notifiedReordered reads the told files kept in the keys this type passes
+// through unchanged.
+func (s shimState) notifiedReordered() ([]string, error) {
+	raw, ok := s.extra[notifiedReorderedKey]
+	if !ok {
+		return nil, nil
+	}
+	var out []string
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

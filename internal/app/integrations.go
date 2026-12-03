@@ -47,6 +47,17 @@ type IntegrationReport struct {
 	ReorderOnly    bool               `json:"reorder_only,omitempty"`
 	runCtx         context.Context
 	shimLineMoved  bool
+	// reorderUnrecorded is set when a line was written that the shim state
+	// could not hold as pending, so the installer cannot promise a notice.
+	reorderUnrecorded bool
+	verifiedProfiles  []shellProfiles
+}
+
+// shellProfiles is one shell's startup files and whether this report verified
+// every provider for that shell.
+type shellProfiles struct {
+	Profiles []string
+	Verified bool
 }
 
 type IntegrationOptions struct {
@@ -196,20 +207,22 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 	}
 	r.fillNotRun(ctx, targets, !settings.Disabled && shellErr == nil)
 	if !opts.Check {
+		var changed bool
 		data, err := json.MarshalIndent(settings, "", "  ")
-		if err != nil {
-			r.foldShimLineMove(false)
-			return r, err
+		if err == nil {
+			changed, err = writeIntegrationSettings(ctx, settingsFile, append(data, '\n'), filepath.Join(home, "backups", "integration"))
 		}
-		changed, err := writeIntegrationSettings(ctx, settingsFile, append(data, '\n'), filepath.Join(home, "backups", "integration"))
+		// The shim state is written on every exit after a line was written, so
+		// a repair that fails late still leaves the moved file pending.
+		shimErr := writeProviderShimState(ctx, shimFile, settings.shim, home)
 		if err != nil {
 			r.foldShimLineMove(false)
 			return r, err
 		}
 		r.Changed = r.Changed || changed
-		if err := writeProviderShimState(ctx, shimFile, settings.shim, home); err != nil {
+		if shimErr != nil {
 			r.foldShimLineMove(false)
-			return r, err
+			return r, shimErr
 		}
 	}
 	r.NewTerminal = shellChanged && !r.Disabled
@@ -219,7 +232,7 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 }
 
 func (r *IntegrationReport) foldShimLineMove(finished bool) {
-	r.ReorderOnly = finished && r.shimLineMoved && !r.Changed
+	r.ReorderOnly = finished && r.shimLineMoved && !r.Changed && !r.reorderUnrecorded
 	r.Changed = r.Changed || r.shimLineMoved
 }
 

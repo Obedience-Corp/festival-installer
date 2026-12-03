@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,11 +46,12 @@ func TestWrapNoticeNewlyWrappedSubtractsTold(t *testing.T) {
 	if got := newlyWrapped(checks, []string{"claude", "codex", "grok"}); got != nil {
 		t.Fatalf("told all: got %v", got)
 	}
-	files := []IntegrationCheck{wrapCheck("grok", "reordered", false, false, "/home/a/.zshrc")}
-	if got := newlyReordered(files, []string{"/home/a/.zshrc"}); got != nil {
+	r := IntegrationReport{verifiedProfiles: []shellProfiles{{Profiles: []string{"/home/a/.zshrc"}, Verified: true}}}
+	pending := []string{"/home/a/.zshrc"}
+	if got := without(r.listableReordered(pending), []string{"/home/a/.zshrc"}); got != nil {
 		t.Fatalf("told file still pending: %v", got)
 	}
-	if got := newlyReordered(files, nil); !reflect.DeepEqual(got, []string{"/home/a/.zshrc"}) {
+	if got := without(r.listableReordered(pending), nil); !reflect.DeepEqual(got, pending) {
 		t.Fatalf("untold file: got %v", got)
 	}
 }
@@ -77,30 +79,24 @@ func TestWrapNoticeUnverifiedChecksNeverCount(t *testing.T) {
 			if got := wrappedProviders(checks); got != nil {
 				t.Errorf("wrappedProviders = %v", got)
 			}
-			if got := reorderedFiles(checks); got != nil {
-				t.Errorf("reorderedFiles = %v", got)
-			}
 		})
 	}
 	t.Run("stale shims report no provider_wrapper check", func(t *testing.T) {
 		checks := []IntegrationCheck{{ID: "shims", Status: "stale"}}
-		if wrappedProviders(checks) != nil || reorderedFiles(checks) != nil {
+		if wrappedProviders(checks) != nil {
 			t.Fatal("a stale shims report produced pending names")
 		}
 	})
 }
 
-func TestWrapNoticeReorderedFilesRejectsBadPaths(t *testing.T) {
-	checks := []IntegrationCheck{
-		wrapCheck("grok", "reordered", false, false, "relative"),
-		wrapCheck("grok", "reordered", false, false, "/home/a/`x`"),
-		wrapCheck("grok", "reordered", false, false, "/home/a/\x1b[31m"),
-		wrapCheck("grok", "reordered", false, false, "/"+strings.Repeat("a", 5000)),
-		wrapCheck("grok", "reordered", false, false, "/home/a/.zshrc"),
-		wrapCheck("claude", "reordered", false, false, "/home/a/.zshrc"),
-	}
-	if got := reorderedFiles(checks); !reflect.DeepEqual(got, []string{"/home/a/.zshrc"}) {
-		t.Fatalf("reorderedFiles = %v", got)
+func TestWrapNoticeListableReorderedRejectsBadPathsAndUnverifiedShells(t *testing.T) {
+	pending := []string{"relative", "/home/a/`x`", "/home/a/\x1b[31m", "/" + strings.Repeat("a", 5000), "/home/a/.zshrc", "/home/a/.bashrc", "/home/a/.profile"}
+	r := IntegrationReport{verifiedProfiles: []shellProfiles{
+		{Profiles: []string{"relative", "/home/a/`x`", "/home/a/\x1b[31m", "/" + strings.Repeat("a", 5000), "/home/a/.zshrc"}, Verified: true},
+		{Profiles: []string{"/home/a/.bashrc"}, Verified: false},
+	}}
+	if got := r.listableReordered(pending); !reflect.DeepEqual(got, []string{"/home/a/.zshrc"}) {
+		t.Fatalf("listableReordered = %v", got)
 	}
 }
 
@@ -211,5 +207,42 @@ func TestWrapNoticeNormalizeFiles(t *testing.T) {
 		if _, err := normalizeWrapFiles([]string{bad}); errpkg.Code(err) != "E_WRAP_NOTICE_FILE" {
 			t.Errorf("%q: %v", bad, err)
 		}
+	}
+}
+
+func TestWrapNoticeRecordPendingNamesEveryFileAndRefusesWhatItCannotHold(t *testing.T) {
+	var st shimState
+	r := IntegrationReport{}
+	r.recordPendingReorder(&st, "/home/a/.bashrc")
+	r.recordPendingReorder(&st, "/home/a/.bash_profile")
+	if !reflect.DeepEqual(st.PendingReordered, []string{"/home/a/.bashrc", "/home/a/.bash_profile"}) || r.reorderUnrecorded {
+		t.Fatalf("every moved file must be pending: %+v %+v", st, r)
+	}
+	for _, path := range []string{"/home/a/`x`", "relative", "/home/a/\x1b[31m"} {
+		r := IntegrationReport{shimLineMoved: true}
+		r.recordPendingReorder(&shimState{}, path)
+		r.foldShimLineMove(true)
+		if r.ReorderOnly {
+			t.Errorf("%q: a path the notice cannot carry must not silence the toast", path)
+		}
+	}
+	bad := shimState{extra: map[string]json.RawMessage{notifiedReorderedKey: json.RawMessage(`"x"`)}}
+	r = IntegrationReport{shimLineMoved: true}
+	r.recordPendingReorder(&bad, "/home/a/.zshrc")
+	r.foldShimLineMove(true)
+	if r.ReorderOnly || len(bad.PendingReordered) != 0 {
+		t.Errorf("an unreadable notified_reordered must not record or silence: %+v %+v", r, bad)
+	}
+	ok := IntegrationReport{shimLineMoved: true}
+	ok.recordPendingReorder(&shimState{}, "/home/a/.zshrc")
+	ok.foldShimLineMove(true)
+	if !ok.ReorderOnly {
+		t.Error("a recorded move with no other change is reorder_only")
+	}
+	changed := IntegrationReport{shimLineMoved: true, Changed: true}
+	changed.recordPendingReorder(&shimState{}, "/home/a/.zshrc")
+	changed.foldShimLineMove(true)
+	if changed.ReorderOnly {
+		t.Error("a move with another change is not reorder_only")
 	}
 }

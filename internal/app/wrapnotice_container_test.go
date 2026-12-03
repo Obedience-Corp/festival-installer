@@ -190,7 +190,7 @@ func TestIntegrationWrapNoticeUnusableStateReportsNothing(t *testing.T) {
 			t.Fatalf("premise, state %q: %v", usable, r.NewlyWrapped)
 		}
 	}
-	for _, bad := range []string{`{not json`, `null`, `[]`, `{"schema_version":99}`, `{"schema_version":1,"notified_wrapped":"claude"}`} {
+	for _, bad := range []string{`{not json`, `null`, `[]`, `{"schema_version":99}`, `{"schema_version":1,"notified_wrapped":"claude"}`, `{"schema_version":1,"written":"x"}`, `{"schema_version":1,"declined":"x"}`, `{"schema_version":1,"pending_reordered":"/home/a/.zshrc"}`} {
 		if err := os.WriteFile(statePath, []byte(bad), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -269,7 +269,7 @@ func TestHelperProcessWrapNoticeHolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.write(ctx, []string{"claude"}, nil); err != nil {
+	if err := st.write(ctx, []string{"claude"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := release(); err != nil {
@@ -381,15 +381,28 @@ func TestIntegrationWrapNoticeTwoProcessesRecordOnce(t *testing.T) {
 	}
 }
 
+func seedPendingState(t *testing.T, home string, files ...string) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"schema_version": 1, "pending_reordered": files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "shim-state.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func verifiedFor(files ...string) []shellProfiles {
+	return []shellProfiles{{Profiles: files, Verified: true}}
+}
+
 func TestIntegrationWrapNoticeReorderIsKeyedByFile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("FESTIVAL_HOME", home)
 	ctx := context.Background()
+	seedPendingState(t, home, "/home/a/.zshrc", "relative")
 	report := func() IntegrationReport {
-		return IntegrationReport{Checks: []IntegrationCheck{
-			{ID: "provider_wrapper", Status: "reordered", Path: "/home/a/.zshrc"},
-			{ID: "provider_wrapper", Status: "reordered", Path: "relative"},
-		}}
+		return IntegrationReport{verifiedProfiles: verifiedFor("/home/a/.zshrc", "relative")}
 	}
 	r := report()
 	r.attachWrapNotice(home, false)
@@ -402,6 +415,9 @@ func TestIntegrationWrapNoticeReorderIsKeyedByFile(t *testing.T) {
 	}
 	if strings.Count(ack.Notice, "--keep-path-order") != 1 || strings.Count(ack.Notice, "--disable") != 1 || !strings.Contains(ack.Notice, "`/home/a/.zshrc`") {
 		t.Fatalf("notice: %q", ack.Notice)
+	}
+	if got := string(stateBytes(t, home)); !strings.Contains(got, "notified_reordered") || !slices.Equal(pendingInState(t, home), []string{"relative"}) {
+		t.Fatalf("the ack must move the file from pending to notified: %s", got)
 	}
 	again := report()
 	again.attachWrapNotice(home, false)
@@ -433,11 +449,11 @@ func TestIntegrationWrapNoticeGrokRerunSequence(t *testing.T) {
 					t.Fatalf("move %d: the only change was the provider line, but reorder_only is false", move)
 				}
 				if move == 1 {
-					if !slices.Equal(r.NewlyReordered, []string{f.profile}) {
+					if !slices.Equal(r.NewlyReordered, f.movedFiles()) {
 						t.Fatalf("the first move is not pending: %v", r.NewlyReordered)
 					}
 					ack, err := AcknowledgeWrapNotice(ctx, WrapNoticeRequest{Files: r.NewlyReordered})
-					if err != nil || !slices.Equal(ack.Reordered, []string{f.profile}) || ack.Notice == "" {
+					if err != nil || !slices.Equal(ack.Reordered, f.movedFiles()) || ack.Notice == "" {
 						t.Fatalf("first ack: %+v %v", ack, err)
 					}
 					continue
@@ -463,12 +479,8 @@ func TestIntegrationWrapNoticeGrokRerunIsNotToldAgain(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("FESTIVAL_HOME", home)
 	ctx := context.Background()
-	moved := func(timedOut bool, path string) IntegrationReport {
-		return IntegrationReport{Checks: []IntegrationCheck{
-			{ID: "provider_wrapper", Status: "reordered", Provider: "grok", Path: path, TimedOut: timedOut},
-		}}
-	}
-	first := moved(false, "/home/a/.zshrc")
+	seedPendingState(t, home, "/home/a/.zshrc")
+	first := IntegrationReport{verifiedProfiles: verifiedFor("/home/a/.zshrc", "/home/a/.bashrc")}
 	first.attachWrapNotice(home, false)
 	if !slices.Equal(first.NewlyReordered, []string{"/home/a/.zshrc"}) || len(first.NewlyWrapped) != 0 {
 		t.Fatalf("premise: the first move is not pending: %+v", first)
@@ -477,20 +489,20 @@ func TestIntegrationWrapNoticeGrokRerunIsNotToldAgain(t *testing.T) {
 	if err != nil || !slices.Equal(ack.Reordered, []string{"/home/a/.zshrc"}) {
 		t.Fatalf("ack: %+v %v", ack, err)
 	}
-	rerun := moved(false, "/home/a/.zshrc")
-	rerun.attachWrapNotice(home, false)
-	if len(rerun.NewlyReordered) != 0 || len(rerun.NewlyWrapped) != 0 {
-		t.Fatalf("a Grok re-run made the same file pending again: %+v", rerun)
+	st := shimState{extra: map[string]json.RawMessage{notifiedReorderedKey: json.RawMessage(`["/home/a/.zshrc"]`)}}
+	rerun := IntegrationReport{}
+	rerun.recordPendingReorder(&st, "/home/a/.zshrc")
+	if len(st.PendingReordered) != 0 || rerun.reorderUnrecorded {
+		t.Fatalf("a Grok re-run made the told file pending again: %+v %+v", st, rerun)
 	}
-	unverified := moved(true, "/home/a/.bashrc")
-	unverified.attachWrapNotice(home, false)
-	if len(unverified.NewlyReordered) != 0 {
-		t.Fatalf("a move whose re-probe ran out of time is pending: %+v", unverified)
+	rerun.recordPendingReorder(&st, "/home/a/.bashrc")
+	if !slices.Equal(st.PendingReordered, []string{"/home/a/.bashrc"}) {
+		t.Fatalf("a different file is a new notice and must be pending: %+v", st)
 	}
-	other := moved(false, "/home/a/.bashrc")
-	other.attachWrapNotice(home, false)
-	if !slices.Equal(other.NewlyReordered, []string{"/home/a/.bashrc"}) {
-		t.Fatalf("a different file is a new notice and must be pending: %+v", other)
+	after := IntegrationReport{verifiedProfiles: verifiedFor("/home/a/.zshrc")}
+	after.attachWrapNotice(home, false)
+	if len(after.NewlyReordered) != 0 {
+		t.Fatalf("told file listed again: %+v", after)
 	}
 }
 
@@ -590,8 +602,12 @@ func TestIntegrationWrapNoticeReorderedOverOwnDefinitionIsOneNotice(t *testing.T
 	home := t.TempDir()
 	t.Setenv("FESTIVAL_HOME", home)
 	ctx := context.Background()
+	seedPendingState(t, home, "/home/a/.zshrc")
 	reordered := func(own bool) IntegrationReport {
-		return IntegrationReport{Checks: []IntegrationCheck{{ID: "provider_wrapper", Status: "reordered", Provider: "claude", OwnDefinition: own, Path: "/home/a/.zshrc"}}}
+		return IntegrationReport{
+			Checks:           []IntegrationCheck{{ID: "provider_wrapper", Status: "reordered", Provider: "claude", OwnDefinition: own, Path: "/home/a/.zshrc"}},
+			verifiedProfiles: verifiedFor("/home/a/.zshrc"),
+		}
 	}
 	plain := reordered(false)
 	plain.attachWrapNotice(home, false)

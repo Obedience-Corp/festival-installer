@@ -10,6 +10,7 @@ import (
 	"github.com/Obedience-Corp/festival-installer/internal/jsonout"
 	"github.com/Obedience-Corp/festival-installer/internal/textsafe"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 )
 
 type wrapNoticeAcker func(context.Context, app.WrapNoticeRequest) (app.WrapNoticeAck, error)
@@ -57,8 +58,16 @@ func wrapNoticeAllowed(asJSON bool, ci string, tty bool) bool {
 	return !asJSON && ci == "" && tty
 }
 
+// wrapNoticeInteractive is true only when the person can see the text: stdin,
+// stdout and stderr are all terminals. A redirected stream would record the
+// names as told and throw the text away.
 func wrapNoticeInteractive(cmd *cobra.Command, asJSON bool) bool {
-	return wrapNoticeAllowed(asJSON, os.Getenv("CI"), cmdStdioIsTTY(cmd))
+	return wrapNoticeAllowed(asJSON, os.Getenv("CI"), cmdStdioIsTTY(cmd) && isTerminalFile(cmd.ErrOrStderr()))
+}
+
+func isTerminalFile(w any) bool {
+	f, ok := w.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
 }
 
 func tellWrapNotice(ctx context.Context, out, errOut io.Writer, interactive bool, report *app.IntegrationReport, ack wrapNoticeAcker) {

@@ -67,22 +67,49 @@ func wrappedProviders(checks []IntegrationCheck) []string {
 	return out
 }
 
-func reorderedFiles(checks []IntegrationCheck) []string {
-	seen := map[string]bool{}
-	for _, c := range checks {
-		if verifiedWrapCheck(c) && c.Status == "reordered" && validWrapNoticeFile(c.Path) {
-			seen[c.Path] = true
+func listableProviderStatus(status string) bool {
+	switch status {
+	case providerReady, providerWrapped, providerReordered, providerNotInstalled:
+		return true
+	}
+	return false
+}
+
+// recordPendingReorder keeps a file Festival just wrote in the shim state as
+// pending, unless the person was already told about it. A file the state
+// cannot hold means the repair cannot promise the notice.
+func (r *IntegrationReport) recordPendingReorder(st *shimState, path string) {
+	told, err := st.notifiedReordered()
+	if err != nil || !validWrapNoticeFile(path) {
+		r.reorderUnrecorded = true
+		return
+	}
+	if slices.Contains(told, path) {
+		return
+	}
+	st.PendingReordered = addUnique(st.PendingReordered, path)
+}
+
+// listableReordered keeps the pending files whose shell this report verified.
+func (r *IntegrationReport) listableReordered(pending []string) []string {
+	var out []string
+	for _, path := range pending {
+		if !validWrapNoticeFile(path) {
+			continue
+		}
+		for _, sp := range r.verifiedProfiles {
+			if sp.Verified && slices.Contains(sp.Profiles, path) {
+				out = append(out, path)
+				break
+			}
 		}
 	}
-	return sortedKeys(seen)
+	sort.Strings(out)
+	return slices.Compact(out)
 }
 
 func newlyWrapped(checks []IntegrationCheck, told []string) []string {
 	return without(wrappedProviders(checks), told)
-}
-
-func newlyReordered(checks []IntegrationCheck, told []string) []string {
-	return without(reorderedFiles(checks), told)
 }
 
 func without(values, have []string) []string {
@@ -144,6 +171,7 @@ type wrapNoticeFile struct {
 	doc       map[string]json.RawMessage
 	wrapped   []string
 	reordered []string
+	pending   []string
 }
 
 func readWrapNoticeFile(home string) (wrapNoticeFile, error) {
@@ -155,6 +183,11 @@ func readWrapNoticeFile(home string) (wrapNoticeFile, error) {
 	s.file = file
 	if !file.Exists {
 		return s, nil
+	}
+	if _, typed, err := readShimState(filepath.Join(home, shimStateName)); err != nil {
+		return s, errpkg.New("E_WRAP_NOTICE_STATE", err.Error())
+	} else {
+		s.pending = typed.PendingReordered
 	}
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(file.Data, &doc); err != nil || doc == nil {
@@ -175,12 +208,12 @@ func readWrapNoticeFile(home string) (wrapNoticeFile, error) {
 	return s, nil
 }
 
-func (s wrapNoticeFile) write(ctx context.Context, wrapped, reordered []string) error {
+func (s wrapNoticeFile) write(ctx context.Context, wrapped, reordered, pending []string) error {
 	doc := maps.Clone(s.doc)
 	if _, ok := doc[wrapNoticeSchemaKey]; !ok {
 		doc[wrapNoticeSchemaKey] = json.RawMessage(strconv.Itoa(shimStateSchemaVersion))
 	}
-	for key, values := range map[string][]string{notifiedWrappedKey: wrapped, notifiedReorderedKey: reordered} {
+	for key, values := range map[string][]string{notifiedWrappedKey: wrapped, notifiedReorderedKey: reordered, pendingReorderedKey: pending} {
 		if len(values) == 0 {
 			delete(doc, key)
 			continue
@@ -210,7 +243,7 @@ func (r *IntegrationReport) attachWrapNotice(home string, disabled bool) {
 		return
 	}
 	r.NewlyWrapped = newlyWrapped(r.Checks, st.wrapped)
-	r.NewlyReordered = newlyReordered(r.Checks, st.reordered)
+	r.NewlyReordered = without(r.listableReordered(st.pending), st.reordered)
 }
 
 func AcknowledgeWrapNotice(ctx context.Context, req WrapNoticeRequest) (WrapNoticeAck, error) {
@@ -271,7 +304,7 @@ func AcknowledgeWrapNotice(ctx context.Context, req WrapNoticeRequest) (WrapNoti
 	if len(newProviders)+len(newFiles) == 0 {
 		return ack, nil
 	}
-	if err := st.write(ctx, append(slices.Clone(st.wrapped), newProviders...), append(slices.Clone(st.reordered), newFiles...)); err != nil {
+	if err := st.write(ctx, append(slices.Clone(st.wrapped), newProviders...), append(slices.Clone(st.reordered), newFiles...), without(st.pending, files)); err != nil {
 		return ack, err
 	}
 	ack.Acknowledged = append(ack.Acknowledged[:0], newProviders...)

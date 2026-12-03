@@ -1,0 +1,249 @@
+//go:build !windows && container_fs
+
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Obedience-Corp/festival-installer/internal/shellsetup"
+)
+
+func pendingInState(t *testing.T, managed string) []string {
+	t.Helper()
+	var doc struct {
+		Pending []string `json:"pending_reordered"`
+	}
+	if err := json.Unmarshal(stateBytes(t, managed), &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc.Pending
+}
+
+// movedFiles is every file a repair writes for the fixture's shell, sorted:
+// bash has a login file and an rc file.
+func (f *shimFixture) movedFiles() []string {
+	files := []string{f.profile}
+	if f.shell == "bash" {
+		files = append(files, filepath.Join(f.home, ".bash_profile"))
+	}
+	slices.Sort(files)
+	return files
+}
+
+func sorted(values []string) []string {
+	out := slices.Clone(values)
+	slices.Sort(out)
+	return out
+}
+
+func movedFixture(t *testing.T, shell string) *shimFixture {
+	t.Helper()
+	f := newShimFixture(t, shell, shimObeySupported)
+	repairOK(t, shell)
+	f.appendRC(f.pathLine(f.lateBin("grok")))
+	return f
+}
+
+func TestIntegrationWrapNoticePendingSurvivesRepairsWithoutAck(t *testing.T) {
+	for _, shell := range []string{"bash", "zsh"} {
+		t.Run(shell, func(t *testing.T) {
+			f := movedFixture(t, shell)
+			ctx := context.Background()
+			moved := repairOK(t, shell)
+			if g := providerCheck(t, moved, "grok"); g.Status != providerReordered {
+				t.Fatalf("premise: grok %+v", g)
+			}
+			if !slices.Equal(moved.NewlyReordered, f.movedFiles()) || !moved.ReorderOnly {
+				t.Fatalf("the move: %v reorder_only=%v", moved.NewlyReordered, moved.ReorderOnly)
+			}
+			if got := pendingInState(t, f.managed); !slices.Equal(sorted(got), f.movedFiles()) {
+				t.Fatalf("pending_reordered in shim-state.json: %v", got)
+			}
+			second := repairOK(t, shell)
+			if g := providerCheck(t, second, "grok"); g.Status == providerReordered {
+				t.Fatalf("premise: the second repair reordered again: %+v", g)
+			}
+			if !slices.Equal(second.NewlyReordered, f.movedFiles()) {
+				t.Fatalf("a second repair with no ack lost the file: %v", second.NewlyReordered)
+			}
+			check, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: shell, Check: true})
+			if err != nil || !slices.Equal(check.NewlyReordered, f.movedFiles()) {
+				t.Fatalf("--check: %v %v", check.NewlyReordered, err)
+			}
+			ack, err := AcknowledgeWrapNotice(ctx, WrapNoticeRequest{Files: second.NewlyReordered})
+			if err != nil || !slices.Equal(ack.Reordered, f.movedFiles()) {
+				t.Fatalf("ack: %+v %v", ack, err)
+			}
+			if got := pendingInState(t, f.managed); len(got) != 0 {
+				t.Fatalf("the ack left the file pending: %v", got)
+			}
+			if r := repairOK(t, shell); len(r.NewlyReordered) != 0 {
+				t.Fatalf("told file listed again: %v", r.NewlyReordered)
+			}
+		})
+	}
+}
+
+func TestIntegrationWrapNoticeMoveInsideUpdateIsTold(t *testing.T) {
+	f := movedFixture(t, "zsh")
+	ctx := context.Background()
+	update := integrationAfterInstall(ctx, false)
+	if g := providerCheck(t, *update, "grok"); g.Status != providerReordered || !update.ReorderOnly {
+		t.Fatalf("premise: the update's repair did not make the move: %+v", update)
+	}
+	r := repairOK(t, "zsh")
+	if !slices.Equal(r.NewlyReordered, f.movedFiles()) {
+		t.Fatalf("setup integrations --json after a move inside update lost the file: %v", r.NewlyReordered)
+	}
+}
+
+func TestIntegrationWrapNoticeLateErrorKeepsTheFilePending(t *testing.T) {
+	boom := errors.New("forced late write failure")
+	f := movedFixture(t, "zsh")
+	ctx := context.Background()
+	saved := writeIntegrationSettings
+	t.Cleanup(func() { writeIntegrationSettings = saved })
+	writeIntegrationSettings = func(context.Context, shellsetup.File, []byte, string) (bool, error) { return false, boom }
+	r, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: "zsh"})
+	if !errors.Is(err, boom) || r.ReorderOnly {
+		t.Fatalf("premise: %+v %v", r, err)
+	}
+	if got := pendingInState(t, f.managed); !slices.Equal(sorted(got), f.movedFiles()) {
+		t.Fatalf("a repair that moved the line and then failed left pending_reordered = %v", got)
+	}
+	writeIntegrationSettings = saved
+	if next := repairOK(t, "zsh"); !slices.Equal(next.NewlyReordered, f.movedFiles()) {
+		t.Fatalf("the next repair did not list the file: %v", next.NewlyReordered)
+	}
+}
+
+func TestIntegrationWrapNoticeStateWriteFailureIsNotSilenced(t *testing.T) {
+	boom := errors.New("forced state write failure")
+	movedFixture(t, "zsh")
+	saved := writeProviderShimState
+	t.Cleanup(func() { writeProviderShimState = saved })
+	writeProviderShimState = func(context.Context, shellsetup.File, shimState, string) error { return boom }
+	r, err := ReconcileIntegrations(context.Background(), IntegrationOptions{Shell: "zsh"})
+	if !errors.Is(err, boom) || r.ReorderOnly || !r.Changed {
+		t.Fatalf("a move that could not be recorded must not be silent: %+v %v", r, err)
+	}
+}
+
+func TestIntegrationWrapNoticeTimedOutMoveStaysPendingUntilVerified(t *testing.T) {
+	f := newShimFixture(t, "bash", shimObeySupported)
+	repairOK(t, "bash")
+	f.appendRC(f.pathLine(f.lateBin("grok")))
+	var cancelPhase context.CancelFunc
+	starts := 0
+	savedPhase, savedHook := newShimPhase, beforeProbeStart
+	t.Cleanup(func() { newShimPhase, beforeProbeStart = savedPhase, savedHook })
+	newShimPhase = func(ctx context.Context, _ bool) (context.Context, context.CancelFunc) {
+		phase, cancel := context.WithCancel(ctx)
+		cancelPhase = cancel
+		return phase, cancel
+	}
+	beforeProbeStart = func(string) {
+		starts++
+		if starts == 3 {
+			cancelPhase()
+		}
+	}
+	timed := repairOK(t, "bash")
+	if c := providerCheck(t, timed, "grok"); !c.TimedOut {
+		t.Fatalf("premise: the re-probe did not time out: %+v", c)
+	}
+	if len(timed.NewlyReordered) != 0 {
+		t.Fatalf("an unverified move was listed: %v", timed.NewlyReordered)
+	}
+	if got := pendingInState(t, f.managed); !slices.Equal(sorted(got), f.movedFiles()) {
+		t.Fatalf("the unverified move was not kept pending: %v", got)
+	}
+	newShimPhase, beforeProbeStart = savedPhase, savedHook
+	next := repairOK(t, "bash")
+	if !slices.Equal(next.NewlyReordered, f.movedFiles()) {
+		t.Fatalf("the next verified report did not list the file: %v", next.NewlyReordered)
+	}
+}
+
+func TestIntegrationWrapNoticeShadowedAgainIsNotListed(t *testing.T) {
+	f := movedFixture(t, "zsh")
+	moved := repairOK(t, "zsh")
+	if !slices.Equal(moved.NewlyReordered, f.movedFiles()) {
+		t.Fatalf("premise: %v", moved.NewlyReordered)
+	}
+	other := filepath.Join(f.home, "late-bin2")
+	f.provider(other, "claude")
+	f.appendRC(f.pathLine(other))
+	if err := os.Chmod(f.profile, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	r := repairOK(t, "zsh")
+	if c := providerCheck(t, r, "claude"); c.Status != providerShadowed {
+		t.Fatalf("premise: claude %+v", c)
+	}
+	if len(r.NewlyReordered) != 0 {
+		t.Fatalf("listed while a provider is shadowed again: %v", r.NewlyReordered)
+	}
+	if got := pendingInState(t, f.managed); !slices.Equal(sorted(got), f.movedFiles()) {
+		t.Fatalf("pending dropped: %v", got)
+	}
+	if err := os.Chmod(f.profile, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if next := repairOK(t, "zsh"); !slices.Equal(next.NewlyReordered, f.movedFiles()) {
+		t.Fatalf("the first verified report did not list the file: %v", next.NewlyReordered)
+	}
+}
+
+func TestIntegrationWrapNoticeKeepPathOrderAndDisableClearPending(t *testing.T) {
+	for _, opt := range []string{"keep-path-order", "disable"} {
+		t.Run(opt, func(t *testing.T) {
+			f := movedFixture(t, "zsh")
+			ctx := context.Background()
+			moved := repairOK(t, "zsh")
+			if _, err := AcknowledgeWrapNotice(ctx, WrapNoticeRequest{Files: []string{"/home/other/.profile"}}); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(moved.NewlyReordered, f.movedFiles()) {
+				t.Fatalf("premise: %v", moved.NewlyReordered)
+			}
+			opts := IntegrationOptions{Shell: "zsh", KeepPathOrder: opt == "keep-path-order", Disable: opt == "disable"}
+			if _, err := ReconcileIntegrations(ctx, opts); err != nil {
+				t.Fatal(err)
+			}
+			if got := pendingInState(t, f.managed); len(got) != 0 {
+				t.Fatalf("--%s left %v pending", opt, got)
+			}
+			if got := string(stateBytes(t, f.managed)); !strings.Contains(got, "/home/other/.profile") {
+				t.Fatalf("--%s touched notified_reordered: %s", opt, got)
+			}
+		})
+	}
+}
+
+func TestIntegrationWrapNoticeUnusableStateRecordsNothing(t *testing.T) {
+	f := movedFixture(t, "zsh")
+	statePath := filepath.Join(f.managed, "shim-state.json")
+	bad := `{"schema_version":1,"written":"x"}`
+	if err := os.WriteFile(statePath, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := f.readRC()
+	r, err := ReconcileIntegrations(context.Background(), IntegrationOptions{Shell: "zsh"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.readRC() != before || len(r.NewlyReordered) != 0 || r.ReorderOnly {
+		t.Fatalf("an unusable state file moved a line or listed a file: %+v", r)
+	}
+	if after, _ := os.ReadFile(statePath); string(after) != bad {
+		t.Fatalf("the state file was rewritten: %s", after)
+	}
+}
