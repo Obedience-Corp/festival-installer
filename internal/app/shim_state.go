@@ -30,8 +30,8 @@ type shimState struct {
 	// PendingReordered lists startup files whose provider line Festival wrote
 	// or moved and that the person has not yet been told about.
 	PendingReordered []string
-	extra          map[string]json.RawMessage
-	blocked        string
+	extra            map[string]json.RawMessage
+	blocked          string
 }
 
 func (s *shimState) UnmarshalJSON(data []byte) error {
