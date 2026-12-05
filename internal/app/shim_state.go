@@ -13,7 +13,8 @@ const (
 	shimStateName          = "shim-state.json"
 	shimStateSchemaVersion = 1
 
-	pendingReorderedKey = "pending_reordered"
+	pendingReorderedKey  = "pending_reordered"
+	codexHooksPendingKey = "codex_hooks_pending"
 )
 
 // shimState lives in its own file because released installers rewrite
@@ -30,8 +31,11 @@ type shimState struct {
 	// PendingReordered lists startup files whose provider line Festival wrote
 	// or moved and that the person has not yet been told about.
 	PendingReordered []string
-	extra            map[string]json.RawMessage
-	blocked          string
+	// CodexHooksPending is set when setup rewrote Codex's hook entries and the
+	// app has not yet told the person that Codex will ask for a review.
+	CodexHooksPending bool
+	extra             map[string]json.RawMessage
+	blocked           string
 }
 
 func (s *shimState) UnmarshalJSON(data []byte) error {
@@ -39,7 +43,7 @@ func (s *shimState) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	known := map[string]any{"schema_version": &s.SchemaVersion, "written": &s.Written, "declined": &s.Declined, "keep_path_order": &s.KeepPathOrder, "bash_start_unchecked": &s.UncheckedStart, pendingReorderedKey: &s.PendingReordered}
+	known := map[string]any{"schema_version": &s.SchemaVersion, "written": &s.Written, "declined": &s.Declined, "keep_path_order": &s.KeepPathOrder, "bash_start_unchecked": &s.UncheckedStart, pendingReorderedKey: &s.PendingReordered, codexHooksPendingKey: &s.CodexHooksPending}
 	for key, dst := range known {
 		if value, ok := raw[key]; ok {
 			if err := json.Unmarshal(value, dst); err != nil {
@@ -73,11 +77,14 @@ func (s shimState) MarshalJSON() ([]byte, error) {
 	if len(s.PendingReordered) > 0 {
 		out[pendingReorderedKey] = s.PendingReordered
 	}
+	if s.CodexHooksPending {
+		out[codexHooksPendingKey] = true
+	}
 	return json.Marshal(out)
 }
 
 func (s shimState) empty() bool {
-	return len(s.Written) == 0 && len(s.Declined) == 0 && !s.KeepPathOrder && s.UncheckedStart == "" && len(s.PendingReordered) == 0 && len(s.extra) == 0
+	return len(s.Written) == 0 && len(s.Declined) == 0 && !s.KeepPathOrder && s.UncheckedStart == "" && len(s.PendingReordered) == 0 && !s.CodexHooksPending && len(s.extra) == 0
 }
 
 func readShimState(path string) (shellsetup.File, shimState, error) {

@@ -240,9 +240,7 @@ func TestIntegrationWrapNoticeOptOutAndReenable(t *testing.T) {
 	if err != nil || !ack.Disabled || len(ack.Acknowledged) != 0 || ack.Notice != "" {
 		t.Fatalf("ack while disabled: %+v %v", ack, err)
 	}
-	if _, err := os.Stat(filepath.Join(managed, "shim-state.json")); !os.IsNotExist(err) {
-		t.Fatalf("an opted-out acknowledgement wrote state: %v", err)
-	}
+	requireNoShimState(t, filepath.Join(managed, "shim-state.json"), "an opted-out acknowledgement wrote state")
 	// A disabled repair emits no provider_wrapper check, so the report above
 	// cannot show the guard in attachWrapNotice; a report that still carries a
 	// wrapped_custom check must list nothing while integration is disabled.

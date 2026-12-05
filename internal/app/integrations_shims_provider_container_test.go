@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -179,8 +178,6 @@ func TestIntegrationShimsCodexZprofileShape(t *testing.T) {
 		if f.read(zprofile) != block || strings.Contains(f.readRC(), shellsetup.ShimBegin) {
 			t.Fatal(".zprofile changed or a shim block was written")
 		}
-		if _, err := os.Stat(f.statePath()); !os.IsNotExist(err) {
-			t.Fatalf("state written without a block: %v", err)
-		}
+		requireNoShimState(t, f.statePath(), "state written without a block")
 	})
 }

@@ -45,8 +45,13 @@ type IntegrationReport struct {
 	NewlyWrapped   []string           `json:"newly_wrapped,omitempty"`
 	NewlyReordered []string           `json:"newly_reordered,omitempty"`
 	ReorderOnly    bool               `json:"reorder_only,omitempty"`
-	runCtx         context.Context
-	shimLineMoved  bool
+	// CodexHooksChanged is set by the run whose bridge install rewrote Codex's
+	// hook entries; Codex asks the person to review them at its next start.
+	CodexHooksChanged bool `json:"codex_hooks_changed,omitempty"`
+	// CodexHooksPending stays set until the app has shown the Codex notice.
+	CodexHooksPending bool `json:"codex_hooks_pending,omitempty"`
+	runCtx            context.Context
+	shimLineMoved     bool
 	// reorderUnrecorded is set when a line was written that the shim state
 	// could not hold as pending, so the installer cannot promise a notice.
 	reorderUnrecorded bool
@@ -223,6 +228,9 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 		if settings.shim.blocked == "" {
 			settings.shim.dropStalePending()
 		}
+		if r.CodexHooksChanged && settings.shim.blocked == "" {
+			settings.shim.CodexHooksPending = true
+		}
 		shimCtx, stopShim := context.WithTimeout(context.WithoutCancel(ctx), shimStateWriteBudget)
 		shimErr := writeProviderShimState(shimCtx, shimFile, settings.shim, home)
 		stopShim()
@@ -236,6 +244,7 @@ func reconcileIntegrations(ctx context.Context, opts IntegrationOptions, euid in
 			return r, shimErr
 		}
 	}
+	r.CodexHooksPending = settings.shim.blocked == "" && settings.shim.CodexHooksPending
 	r.NewTerminal = shellChanged && !r.Disabled
 	r.foldShimLineMove(true)
 	r.attachWrapNotice(home, settings.Disabled)
@@ -584,6 +593,23 @@ type integrationBridgeStatus struct {
 	ToolPresent *bool `json:"tool_present"`
 }
 
+// codexItem is the codex row of a bridge status read, when the read worked.
+func codexItem(status []integrationBridgeStatus, err error) (integrationBridgeStatus, bool) {
+	if err != nil {
+		return integrationBridgeStatus{}, false
+	}
+	for _, item := range status {
+		if item.Provider == "codex" {
+			return item, true
+		}
+	}
+	return integrationBridgeStatus{}, false
+}
+
+func codexCurrent(item integrationBridgeStatus) bool {
+	return item.Installed && item.InstallStatus == "current"
+}
+
 var bridgeProviderNames = map[string]string{"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok"}
 
 func reconcileBridge(ctx context.Context, r *IntegrationReport, check bool) {
@@ -601,6 +627,8 @@ func reconcileBridge(ctx context.Context, r *IntegrationReport, check bool) {
 		return status, err
 	}
 	status, err := read()
+	firstReadOK := err == nil
+	codexBefore, codexSeen := codexItem(status, err)
 	// A provider whose tool is not installed on this machine is not required:
 	// obey skips it on purpose, and it is picked up on a later run once the
 	// tool appears.
@@ -645,6 +673,11 @@ func reconcileBridge(ctx context.Context, r *IntegrationReport, check bool) {
 		}
 		r.Changed = true
 		status, err = read()
+		if codexAfter, ok := codexItem(status, err); firstReadOK && ok &&
+			(codexAfter.ToolPresent == nil || *codexAfter.ToolPresent) &&
+			codexCurrent(codexAfter) && (!codexSeen || !codexCurrent(codexBefore)) {
+			r.CodexHooksChanged = true
+		}
 	}
 	ready, ok := current()
 	if !ok && endedByTime(ctx, err) {

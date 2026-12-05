@@ -131,9 +131,7 @@ func TestIntegrationShimsStateFollowsDisk(t *testing.T) {
 			f := newShimFixture(t, shell, shimObeySupported)
 			repairOK(t, shell)
 			f.appendRC(f.pathLine(f.lateBin("grok")) + shellsetup.ShimBlock(shell, f.shims))
-			if _, err := os.Stat(f.statePath()); !os.IsNotExist(err) {
-				t.Fatalf("control: the state already exists: %v", err)
-			}
+			requireNoShimState(t, f.statePath(), "control: the state already exists")
 			repairOK(t, shell)
 			if !slices.Contains(f.state().Written, f.profile) {
 				t.Fatalf("a block found on disk was not recorded: %+v", f.state())
