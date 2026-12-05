@@ -432,9 +432,7 @@ func TestIntegrationShimsNoStateFileWithoutBlock(t *testing.T) {
 					t.Fatalf("repair %d: %+v %v", i, r, err)
 				}
 			}
-			if _, err := os.Stat(statePath); !os.IsNotExist(err) {
-				t.Fatalf("state file exists without a block: %v", err)
-			}
+			requireNoShimState(t, statePath, "state file exists without a block")
 			f.appendRC(f.pathLine(f.lateBin("grok")))
 			if r, err := ReconcileIntegrations(ctx, IntegrationOptions{Shell: shell}); err != nil || !r.Ready {
 				t.Fatalf("reorder repair: %+v %v", r, err)

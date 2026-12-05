@@ -240,9 +240,7 @@ func TestIntegrationWrapNoticeOptOutAndReenable(t *testing.T) {
 	if err != nil || !ack.Disabled || len(ack.Acknowledged) != 0 || ack.Notice != "" {
 		t.Fatalf("ack while disabled: %+v %v", ack, err)
 	}
-	if _, err := os.Stat(filepath.Join(managed, "shim-state.json")); !os.IsNotExist(err) {
-		t.Fatalf("an opted-out acknowledgement wrote state: %v", err)
-	}
+	requireNoShimState(t, filepath.Join(managed, "shim-state.json"), "an opted-out acknowledgement wrote state")
 	// A disabled repair emits no provider_wrapper check, so the report above
 	// cannot show the guard in attachWrapNotice; a report that still carries a
 	// wrapped_custom check must list nothing while integration is disabled.
@@ -658,5 +656,28 @@ func TestIntegrationWrapNoticeReorderedOverOwnDefinitionIsOneNotice(t *testing.T
 	later.attachWrapNotice(home, false)
 	if len(later.NewlyWrapped) != 0 || len(later.NewlyReordered) != 0 {
 		t.Fatalf("second launch told again: %+v", later)
+	}
+}
+
+// requireNoShimState fails when the shim state file holds anything beyond the
+// pending Codex flag, which a first repair writes whether or not a shim block
+// exists. These tests are about shim-block state.
+func requireNoShimState(t *testing.T, path, msg string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for key := range doc {
+		if key != "schema_version" && key != codexHooksPendingKey {
+			t.Fatalf("%s: %s", msg, data)
+		}
 	}
 }
