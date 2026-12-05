@@ -37,6 +37,7 @@ func NewSetupCommand() *cobra.Command {
 	cmd.AddCommand(newIntegrationsCommand())
 	cmd.AddCommand(newPrerequisitesCommand(app.SetupPrerequisites))
 	cmd.AddCommand(newWrapNoticeCommand(app.AcknowledgeWrapNotice))
+	cmd.AddCommand(newCodexNoticeCommand())
 	return cmd
 }
 
