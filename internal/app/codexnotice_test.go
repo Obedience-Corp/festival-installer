@@ -148,8 +148,8 @@ func TestCodexNoticePendingAcrossReports(t *testing.T) {
 	if err != nil || check.CodexHooksPending {
 		t.Fatalf("pending after ack: %+v %v", check, err)
 	}
-	if _, ok := readState()["codex_hooks_pending"]; ok {
-		t.Fatal("state file still holds the flag after ack")
+	if _, err := os.Stat(stateFile); !os.IsNotExist(err) {
+		t.Fatalf("state file remains after the flag cleared with nothing else pending: %v", err)
 	}
 }
 
@@ -197,6 +197,26 @@ func TestCodexNoticeAckKeepsOtherKeys(t *testing.T) {
 	}
 	data, _ := os.ReadFile(stateFile)
 	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stateFile, []byte(`{"schema_version":1,"declined":["/x"],"codex_hooks_pending":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ack, err := AcknowledgeCodexNotice(ctx); err != nil || !ack.Acknowledged {
+		t.Fatalf("ack with another key: %+v %v", ack, err)
+	}
+	if kept, err := os.ReadFile(stateFile); err != nil || !strings.Contains(string(kept), "declined") || strings.Contains(string(kept), "codex_hooks_pending") {
+		t.Fatalf("file with another key after ack: %s %v", kept, err)
+	}
+	if err := os.WriteFile(stateFile, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AcknowledgeCodexNotice(ctx); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(stateFile)
+	doc = nil
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}

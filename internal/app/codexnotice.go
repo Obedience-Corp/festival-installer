@@ -52,7 +52,11 @@ func AcknowledgeCodexNotice(ctx context.Context) (CodexNoticeAck, error) {
 		return ack, nil
 	}
 	st.CodexHooksPending = false
-	if err := writeShimState(ctx, f, st, home); err != nil {
+	if st.empty() {
+		if err := os.Remove(f.Path); err != nil && !os.IsNotExist(err) {
+			return ack, errpkg.Wrap("E_CODEX_NOTICE_STATE", err, "remove "+shimStateName)
+		}
+	} else if err := writeShimState(ctx, f, st, home); err != nil {
 		return ack, errpkg.Wrap("E_CODEX_NOTICE_STATE", err, "write "+shimStateName)
 	}
 	ack.Acknowledged = true
