@@ -92,7 +92,7 @@ func TestUpdateObey_AbsentHumanOutput(t *testing.T) {
 	if strings.Contains(out, "festival install festival") {
 		t.Fatalf("an absent obey must not point at the suite install, got %q", out)
 	}
-	if !strings.Contains(errOut, "festival install obey") {
-		t.Fatalf("expected the absent warning on stderr, got %q", errOut)
+	if strings.Contains(errOut, "festival install obey") {
+		t.Fatalf("the install hint is already on stdout, stderr must not repeat it, got %q", errOut)
 	}
 }

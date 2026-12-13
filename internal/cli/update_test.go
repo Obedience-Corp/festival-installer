@@ -515,4 +515,10 @@ func TestUpdate_PackageOriginPlaintext(t *testing.T) {
 	if strings.Contains(out, "not installed") {
 		t.Fatalf("must not tell package users to festival install, got %q", out)
 	}
+	if n := strings.Count(out+errOut, "update available"); n != 1 {
+		t.Fatalf("update available appears %d times:\nstdout:\n%s\nstderr:\n%s", n, out, errOut)
+	}
+	if strings.Contains(errOut, "update:") {
+		t.Fatalf("a plain update must not prefix lines like errors: %q", errOut)
+	}
 }

@@ -48,7 +48,11 @@ func NewOutdatedCommand() *cobra.Command {
 }
 
 func runUpdateAll(cmd *cobra.Command, vo source.VerifyOptions, asJSON bool) error {
-	result, err := app.UpdateAll(cmd.Context(), app.UpdateOptions{Verify: vo, NoRestart: true})
+	prog := startUpdateProgress(cmd, asJSON)
+	defer prog.Stop()
+	vo.WarnWriter = prog.Writer(vo.WarnWriter)
+	result, err := app.UpdateAll(cmd.Context(), app.UpdateOptions{Verify: vo, NoRestart: true, Progress: prog.Func()})
+	prog.Stop()
 	if err != nil {
 		return err
 	}
@@ -63,7 +67,11 @@ func runUpdateAll(cmd *cobra.Command, vo source.VerifyOptions, asJSON bool) erro
 		} else if err := renderUpdateResult(cmd.OutOrStdout(), p.UpdateResult); err != nil {
 			return err
 		}
-		if p.Warning != "" {
+		if p.Error == "" {
+			for _, note := range updateNotes(p.UpdateResult, p.Warning) {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "note: "+note)
+			}
+		} else if p.Warning != "" {
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), textsafe.Block(p.Warning))
 		}
 	}
