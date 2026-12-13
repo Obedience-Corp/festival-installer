@@ -154,7 +154,7 @@ func TestServiceNote_DeferredErrorAndQuiet(t *testing.T) {
 	}
 }
 
-func TestAppendWarning_JoinsWithSemicolon(t *testing.T) {
+func TestAppendWarning_PutsEachWarningOnItsOwnLine(t *testing.T) {
 	cases := []struct {
 		existing string
 		add      string
@@ -163,7 +163,7 @@ func TestAppendWarning_JoinsWithSemicolon(t *testing.T) {
 		{existing: "", add: "", want: ""},
 		{existing: "a", add: "", want: "a"},
 		{existing: "", add: "b", want: "b"},
-		{existing: "a", add: "b", want: "a; b"},
+		{existing: "a", add: "b", want: "a\nb"},
 	}
 	for _, tc := range cases {
 		if got := appendWarning(tc.existing, tc.add); got != tc.want {

@@ -347,8 +347,11 @@ func TestNoTTY_PackageOriginUpdatePrintsCommandAndDoesNotRunIt(t *testing.T) {
 	if human.ExitCode != 0 {
 		t.Fatalf("exit = %d, want 0\nstdout:\n%s\nstderr:\n%s", human.ExitCode, human.Stdout, human.Stderr)
 	}
-	if !strings.Contains(human.Stderr, "upgrade with: "+wantUpgrade) {
-		t.Fatalf("stderr does not hand back the upgrade command:\n%s", human.Stderr)
+	if !strings.Contains(human.Stdout, "upgrade with: "+wantUpgrade) {
+		t.Fatalf("stdout does not hand back the upgrade command:\n%s", human.Stdout)
+	}
+	if strings.Count(human.Stdout+human.Stderr, "upgrade with:") != 1 {
+		t.Fatalf("the upgrade command must appear once:\nstdout:\n%s\nstderr:\n%s", human.Stdout, human.Stderr)
 	}
 	if strings.Contains(human.Stdout, "package upgraded") {
 		t.Fatalf("the package upgrade ran headlessly:\n%s", human.Stdout)

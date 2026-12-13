@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -77,27 +78,20 @@ func NewUpdateCommand() *cobra.Command {
 					return err
 				}
 			}
+			prog := startUpdateProgress(cmd, asJSON)
+			defer prog.Stop()
+			vo.WarnWriter = prog.Writer(vo.WarnWriter)
 			res, warning, err := updateFestivalFn(cmd.Context(), app.UpdateOptions{
 				ChannelOverride: channel,
 				Verify:          vo,
 				Force:           force,
+				Progress:        prog.Func(),
 			})
+			prog.Stop()
 			if err != nil {
 				return err
 			}
-			var warnings []string
-			if warning != "" {
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "update: "+warning)
-				warnings = []string{warning}
-			}
-			tellWrapNotice(cmd.Context(), cmd.ErrOrStderr(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), res.Integrations, ackWrapNoticeFn)
-			if asJSON {
-				return jsonout.Success(cmd.OutOrStdout(), "update", res, warnings)
-			}
-			if err := renderUpdateResult(cmd.OutOrStdout(), res); err != nil {
-				return err
-			}
-			return maybeRunPackageUpgrade(cmd, res)
+			return finishUpdate(cmd, res, warning, asJSON, true)
 		},
 	}
 	cmd.Flags().StringVar(&channel, "channel", "", "override the release channel (default: the installed channel)")
@@ -119,24 +113,57 @@ func runUpdateObey(cmd *cobra.Command, channel string, vo source.VerifyOptions, 
 			return err
 		}
 	}
+	prog := startUpdateProgress(cmd, asJSON)
+	defer prog.Stop()
+	vo.WarnWriter = prog.Writer(vo.WarnWriter)
 	res, warning, err := updateObeyFn(cmd.Context(), app.UpdateOptions{
 		ChannelOverride: channel,
 		Verify:          vo,
 		NoRestart:       noRestart,
+		Progress:        prog.Func(),
 	})
+	prog.Stop()
 	if err != nil {
 		return err
 	}
-	var warnings []string
-	if warning != "" {
-		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "update: "+warning)
-		warnings = []string{warning}
-	}
+	return finishUpdate(cmd, res, warning, asJSON, false)
+}
+
+// finishUpdate prints the outcome of a suite or obey update. JSON keeps its
+// envelope and the "update:" warning line on stderr. Human output is one block:
+// the result on stdout, then each note that needs attention on its own line.
+func finishUpdate(cmd *cobra.Command, res app.UpdateResult, warning string, asJSON, offerPackageUpgrade bool) error {
 	tellWrapNotice(cmd.Context(), cmd.ErrOrStderr(), cmd.ErrOrStderr(), wrapNoticeInteractive(cmd, asJSON), res.Integrations, ackWrapNoticeFn)
 	if asJSON {
+		var warnings []string
+		if warning != "" {
+			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "update: "+warning)
+			warnings = []string{warning}
+		}
 		return jsonout.Success(cmd.OutOrStdout(), "update", res, warnings)
 	}
-	return renderUpdateResult(cmd.OutOrStdout(), res)
+	if err := renderUpdateResult(cmd.OutOrStdout(), res); err != nil {
+		return err
+	}
+	for _, note := range updateNotes(res, warning) {
+		_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "note: "+note)
+	}
+	if offerPackageUpgrade {
+		return maybeRunPackageUpgrade(cmd, res)
+	}
+	return nil
+}
+
+// updateSubject is how a package is named in a sentence: the suite is "festival
+// suite", the way the person thinks of it, not its catalog id.
+func updateSubject(pkgID string) string {
+	switch pkgID {
+	case app.FestivalPackageID:
+		return "festival suite"
+	case app.ObeyPackageID:
+		return "obey"
+	}
+	return textsafe.Line(pkgID)
 }
 
 func renderUpdateResult(w io.Writer, res app.UpdateResult) error {
@@ -145,10 +172,10 @@ func renderUpdateResult(w io.Writer, res app.UpdateResult) error {
 			return err
 		}
 	}
-	pkg := textsafe.Line(res.Package)
+	pkg := updateSubject(res.Package)
 	switch res.Action {
 	case "upgraded":
-		if _, err := fmt.Fprintf(w, "upgraded %s %s -> %s\n", pkg, textsafe.Line(res.From), textsafe.Line(res.Version)); err != nil {
+		if _, err := fmt.Fprintf(w, "%s upgraded %s -> %s\n", pkg, textsafe.Line(res.From), textsafe.Line(res.Version)); err != nil {
 			return err
 		}
 		if res.SelfReplaced {
@@ -157,10 +184,10 @@ func renderUpdateResult(w io.Writer, res app.UpdateResult) error {
 		}
 		return nil
 	case "repaired":
-		_, err := fmt.Fprintf(w, "repaired %s at %s\n", pkg, textsafe.Line(res.Version))
+		_, err := fmt.Fprintf(w, "%s repaired at %s\n", pkg, textsafe.Line(res.Version))
 		return err
 	case "current":
-		_, err := fmt.Fprintf(w, "%s is already current at %s\n", pkg, textsafe.Line(res.Version))
+		_, err := fmt.Fprintf(w, "%s is up to date (%s)\n", pkg, textsafe.Line(res.Version))
 		return err
 	case "unmanaged":
 		if _, err := fmt.Fprintf(w, "%s is installed outside festival; left untouched\n", pkg); err != nil {
@@ -172,14 +199,7 @@ func renderUpdateResult(w io.Writer, res app.UpdateResult) error {
 		}
 		return nil
 	case "package":
-		ver := textsafe.Line(res.Version)
-		latest := textsafe.Line(res.Latest)
-		if latest != "" && ver != "" && installer.VersionLess(ver, latest) {
-			_, err := fmt.Fprintf(w, "update available: %s -> %s\nupgrade with the package manager; festival will not plant ~/.obey/installer\n", ver, latest)
-			return err
-		}
-		_, err := fmt.Fprintf(w, "%s is a package-manager install; festival update will not replace it\n", pkg)
-		return err
+		return renderPackageUpdate(w, res, pkg)
 	default:
 		target := "festival"
 		if res.Package == app.ObeyPackageID {
@@ -190,6 +210,27 @@ func renderUpdateResult(w io.Writer, res app.UpdateResult) error {
 		_, err := fmt.Fprintf(w, "%s is not installed; run `festival install %s`\n", pkg, target)
 		return err
 	}
+}
+
+// renderPackageUpdate reports a package-manager install, which festival never
+// replaces: the version story first, then the one command that upgrades it.
+func renderPackageUpdate(w io.Writer, res app.UpdateResult, pkg string) error {
+	ver := textsafe.Line(res.Version)
+	latest := textsafe.Line(res.Latest)
+	var b strings.Builder
+	switch {
+	case latest != "" && ver != "" && installer.VersionLess(ver, latest):
+		fmt.Fprintf(&b, "update available: %s -> %s\n", ver, latest)
+	case latest != "" && ver != "":
+		fmt.Fprintf(&b, "%s is up to date (%s), installed with a package manager\n", pkg, ver)
+	default:
+		fmt.Fprintf(&b, "%s is installed with a package manager; festival update does not replace it\n", pkg)
+	}
+	if res.Upgrade != "" {
+		fmt.Fprintf(&b, "upgrade with: %s\n", textsafe.Line(res.Upgrade))
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 func maybeRunPackageUpgrade(cmd *cobra.Command, res app.UpdateResult) error {
@@ -228,7 +269,11 @@ func cmdStdioIsTTY(cmd *cobra.Command) bool {
 }
 
 func runUpdatePlugin(cmd *cobra.Command, target, channel string, vo source.VerifyOptions, asJSON bool) error {
-	result, warning, err := app.UpdatePlugin(cmd.Context(), target, app.UpdateOptions{ChannelOverride: channel, Verify: vo})
+	prog := startUpdateProgress(cmd, asJSON)
+	defer prog.Stop()
+	vo.WarnWriter = prog.Writer(vo.WarnWriter)
+	result, warning, err := app.UpdatePlugin(cmd.Context(), target, app.UpdateOptions{ChannelOverride: channel, Verify: vo, Progress: prog.Func()})
+	prog.Stop()
 	if err != nil {
 		return err
 	}
@@ -251,11 +296,18 @@ func runUpdateApp(cmd *cobra.Command, channel string, vo source.VerifyOptions, a
 		warnings = append(warnings, "--force has no effect for the App")
 	}
 	opts := app.AppInstallOptions{Verify: vo}
+	prog := startUpdateProgress(cmd, asJSON)
+	defer prog.Stop()
 	if !asJSON {
-		opts.Progress = app.NewTextProgress(cmd.ErrOrStderr(), cmdStdioIsTTY(cmd))
-		opts.Output = cmd.ErrOrStderr()
+		opts.Progress = prog.Func()
+		if opts.Progress == nil {
+			opts.Progress = app.NewTextProgress(cmd.ErrOrStderr(), cmdStdioIsTTY(cmd))
+		}
+		opts.Output = prog.Writer(cmd.ErrOrStderr())
+		opts.Verify.WarnWriter = prog.Writer(opts.Verify.WarnWriter)
 	}
 	res, err := app.UpdateApp(cmd.Context(), opts)
+	prog.Stop()
 	if err != nil {
 		return err
 	}

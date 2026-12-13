@@ -479,7 +479,9 @@ func serviceNote(svc *ServiceResult, version string, reportStarted bool) string 
 	}
 }
 
-// appendWarning joins two human warnings the way UpdateFestival does.
+// appendWarning puts a second human warning on its own line. Warnings are
+// independent facts (a version skew, a setup problem), so they are never
+// glued into one sentence.
 func appendWarning(existing, add string) string {
 	switch {
 	case add == "":
@@ -487,6 +489,6 @@ func appendWarning(existing, add string) string {
 	case existing == "":
 		return add
 	default:
-		return existing + "; " + add
+		return existing + "\n" + add
 	}
 }
