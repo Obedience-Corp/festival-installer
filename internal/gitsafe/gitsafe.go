@@ -56,7 +56,14 @@ func isSCPLike(remote string) bool {
 }
 
 func ConfigArgs() []string {
-	return []string{"-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=user"}
+	return []string{
+		"-c", "protocol.ext.allow=never",
+		"-c", "protocol.file.allow=user",
+		// Finish automatic maintenance before git exits. Detached, it keeps
+		// writing to a clone that the caller may be about to remove.
+		"-c", "maintenance.autoDetach=false",
+		"-c", "gc.autoDetach=false",
+	}
 }
 
 func Env() []string {

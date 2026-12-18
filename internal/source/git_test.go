@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -141,5 +142,33 @@ func TestClone_RespectsContextCancellation(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "cancelled")
 	if _, err := source.Clone(ctx, fixture, dest); err == nil {
 		t.Fatal("expected clone to fail under cancelled context")
+	}
+}
+
+// A detached maintenance process outlives the pull and keeps writing to the
+// clone, so removing the clone straight afterwards can fail.
+func TestPull_LeavesNoBackgroundMaintenance(t *testing.T) {
+	fixture := newFixtureRepo(t)
+	t.Setenv("OBEY_INSTALLER_HOME", t.TempDir())
+	ctx := context.Background()
+
+	dest, err := source.CloneDir(ctx, "fix")
+	if err != nil {
+		t.Fatalf("CloneDir: %v", err)
+	}
+	if _, err := source.Clone(ctx, fixture, dest); err != nil {
+		t.Fatalf("Clone: %v", err)
+	}
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE", trace)
+	if _, err := source.Pull(ctx, dest); err != nil {
+		t.Fatalf("Pull: %v", err)
+	}
+	raw, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatalf("read trace: %v", err)
+	}
+	if strings.Contains(string(raw), " --detach") {
+		t.Fatalf("pull started detached maintenance:\n%s", raw)
 	}
 }
