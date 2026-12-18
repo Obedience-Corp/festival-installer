@@ -5,9 +5,22 @@ import (
 	"strings"
 
 	"github.com/Obedience-Corp/festival-installer/internal/textsafe"
+	"github.com/Obedience-Corp/festival-installer/internal/tui/anim"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
+
+const (
+	homeMenuWidth  = 36
+	homeFlameWidth = 9
+	homeFlameRows  = 6
+)
+
+// homeFlame is the brand flame in a fixed-size box, so frames of different
+// widths do not shift the text around it.
+func (m model) homeFlame() string {
+	return lipgloss.NewStyle().Width(homeFlameWidth).Render(anim.Flame(m.animationFrame(), 1, m.styles))
+}
 
 func (m model) viewHome() string {
 	s := m.styles
@@ -54,7 +67,14 @@ func (m model) viewHome() string {
 	wide := m.width >= 100
 	menuWidth := w
 	if wide {
-		menuWidth = 36
+		menuWidth = homeMenuWidth
+	}
+	// The flame sits beside the menu, where it costs no rows. It is left out
+	// when the terminal is too narrow or short to hold it there.
+	besideWidth := w - homeMenuWidth - 4
+	flame := !wide && besideWidth >= 2*homeFlameWidth && rows >= homeFlameRows
+	if flame {
+		menuWidth = homeMenuWidth
 	}
 	lines := make([]string, 0, rows)
 	for i := first; i < last; i++ {
@@ -81,8 +101,15 @@ func (m model) viewHome() string {
 		rightWidth := w - menuWidth - 4
 		right := s.Title.Render(selected.label) + "\n\n" + detail
 		right = lipgloss.NewStyle().Width(rightWidth).Render(right)
+		if lipgloss.Height(right)+homeFlameRows+1 <= rows {
+			right = m.homeFlame() + "\n\n" + right
+		}
 		body = lipgloss.JoinHorizontal(lipgloss.Top, body, "    ", right)
 	} else {
+		if flame {
+			beside := lipgloss.PlaceHorizontal(besideWidth, lipgloss.Center, m.homeFlame())
+			body = lipgloss.JoinHorizontal(lipgloss.Center, body, "    ", beside)
+		}
 		body += "\n" + s.Muted.Render(ansi.Truncate(detail, w, "…"))
 	}
 	rangeNote := ""
