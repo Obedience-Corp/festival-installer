@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Obedience-Corp/festival-installer/internal/state"
 	"github.com/Obedience-Corp/festival-installer/internal/state/receipts"
 )
 
@@ -71,8 +72,44 @@ func TestDoctor_FreshHomeIsPendingSetupAndExitsZero(t *testing.T) {
 	if status["managed_bin_on_path"] != "pending" {
 		t.Fatalf("expected managed_bin_on_path pending, got %q", status["managed_bin_on_path"])
 	}
+	for id, got := range status {
+		if got == "warn" {
+			t.Errorf("%s warns on a fresh home, where nothing is wrong:\n%s", id, out)
+		}
+	}
+	if !strings.Contains(out, "festival browse") {
+		t.Errorf("the empty marketplace check must still name the command that fetches one:\n%s", out)
+	}
 	if !strings.Contains(out, "festival shell-init") {
 		t.Fatalf("pending message must name the command that fixes it:\n%s", out)
+	}
+}
+
+// Once the official marketplace has been seeded and removed, browse does not
+// fetch it again, so an empty list needs the user to act.
+func TestDoctor_RemovedMarketplacesStillWarn(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OBEY_INSTALLER_HOME", home)
+	t.Setenv("PATH", t.TempDir())
+
+	ctx := context.Background()
+	db, err := state.OpenDB(ctx, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.RecordSeedMarker(ctx, db.Raw(), state.OfficialSeedKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, _ := runInstaller(t, "doctor", "--json")
+	if got := doctorChecks(t, out)["sources_reachable"]; got != "warn" {
+		t.Fatalf("sources_reachable = %q, want warn:\n%s", got, out)
+	}
+	if !strings.Contains(out, "festival marketplace add") {
+		t.Fatalf("the warning must name the command that fixes it:\n%s", out)
 	}
 }
 
