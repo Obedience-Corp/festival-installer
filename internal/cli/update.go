@@ -27,7 +27,7 @@ func NewUpdateCommand() *cobra.Command {
 	var noRestart bool
 	var all bool
 	cmd := &cobra.Command{
-		Use:   "update [festival|camp|fest|obey|app|namespace/camp-plugin|namespace/fest-plugin]",
+		Use:   "update [festival|camp|fest|obey|obey-voice|app|namespace/camp-plugin|namespace/fest-plugin]",
 		Short: "Update an installed package, or all managed packages with --all",
 		Long: "update brings the installed festival suite (camp + fest) to the channel-latest release.\n\n" +
 			"The target argument is optional and defaults to \"festival\", which updates the whole\n" +
@@ -44,7 +44,7 @@ func NewUpdateCommand() *cobra.Command {
 			"accepted and ignored for festival, camp, and fest.\n\n" +
 			"app updates Festival App in the format it was installed with when a newer stable release exists. " +
 			"A copy the App updated itself is reported, never replaced with an older release. Quit Festival App before updating it.",
-		ValidArgs: []string{"festival", "camp", "fest", "obey", "app"},
+		ValidArgs: []string{"festival", "camp", "fest", "obey", "obey-voice", "app"},
 		Args:      cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if all {
@@ -67,11 +67,13 @@ func NewUpdateCommand() *cobra.Command {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s is part of the festival suite; updating the suite\n", target)
 			case "obey":
 				return runUpdateObey(cmd, channel, vo, asJSON, noRestart)
+			case "obey-voice", app.ObeyVoicePackageID:
+				return runUpdateObeyVoice(cmd, channel, vo, asJSON)
 			default:
 				if _, err := app.ParsePluginTarget(target); err == nil {
 					return runUpdatePlugin(cmd, target, channel, vo, asJSON)
 				}
-				return errpkg.New("E_UPDATE_TARGET", "unknown update target "+target+" (expected suite, obey, app, or a camp-*/fest-* plugin)")
+				return errpkg.New("E_UPDATE_TARGET", "unknown update target "+target+" (expected suite, obey, obey-voice, app, or a camp-*/fest-* plugin)")
 			}
 			if channel != "" {
 				if err := app.ValidateChannel(channel); err != nil {
@@ -129,6 +131,22 @@ func runUpdateObey(cmd *cobra.Command, channel string, vo source.VerifyOptions, 
 	return finishUpdate(cmd, res, warning, asJSON, false)
 }
 
+func runUpdateObeyVoice(cmd *cobra.Command, channel string, vo source.VerifyOptions, asJSON bool) error {
+	prog := startUpdateProgress(cmd, asJSON)
+	defer prog.Stop()
+	vo.WarnWriter = prog.Writer(vo.WarnWriter)
+	res, warning, err := app.UpdateObeyVoice(cmd.Context(), app.UpdateOptions{
+		ChannelOverride: channel,
+		Verify:          vo,
+		Progress:        prog.Func(),
+	})
+	prog.Stop()
+	if err != nil {
+		return err
+	}
+	return finishUpdate(cmd, res, warning, asJSON, false)
+}
+
 // finishUpdate prints the outcome of a suite or obey update. JSON keeps its
 // envelope and the "update:" warning line on stderr. Human output is one block:
 // the result on stdout, then each note that needs attention on its own line.
@@ -162,6 +180,8 @@ func updateSubject(pkgID string) string {
 		return "festival suite"
 	case app.ObeyPackageID:
 		return "obey"
+	case app.ObeyVoicePackageID:
+		return "Obey Voice"
 	}
 	return textsafe.Line(pkgID)
 }
@@ -204,6 +224,8 @@ func renderUpdateResult(w io.Writer, res app.UpdateResult) error {
 		target := "festival"
 		if res.Package == app.ObeyPackageID {
 			target = "obey"
+		} else if res.Package == app.ObeyVoicePackageID {
+			target = "obey-voice"
 		} else if _, err := app.ParsePluginTarget(res.Package); err == nil {
 			target = res.Package
 		}

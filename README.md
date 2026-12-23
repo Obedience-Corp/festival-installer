@@ -176,6 +176,7 @@ Progress animations respect `FESTIVAL_REDUCED_MOTION=1`.
 ```bash
 festival install festival --channel stable
 festival install obey                    # agent daemon + ob client
+festival install obey-voice              # Obey Voice, the voice and text agent for the terminal
 festival install app                     # Festival App, installed the standard way for this system
 festival install app --format appimage   # Linux: the AppImage even where apt is available
 festival update app
@@ -233,6 +234,7 @@ JSON envelopes use schema version `festival/v1alpha1`.
 | ---------------------------- | ---------------------------------------------------------------- |
 | `festival`, `camp`, `fest`   | Install the suite bundle `obedience-corp/festival` (camp + fest) |
 | `obey` | Install the Obey daemon and `ob` client as a separate package |
+| `obey-voice` | Install the Obey Voice terminal app with its speech libraries (`obedience-corp/obey-voice`): macOS on Apple silicon, Linux and Windows on x86-64 |
 | `app`, `festival-app` | Install Festival App (`obedience-corp/festival-app`), the desktop app, the standard way for this system (see [Festival App](#festival-app)) |
 | `camp-<name>`, `fest-<name>` | Install a plugin from registered marketplaces                    |
 

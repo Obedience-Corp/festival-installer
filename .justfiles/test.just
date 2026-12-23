@@ -31,6 +31,18 @@ updates-container:
     CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/updates.test ./internal/app
     docker run --rm -v "$PWD/bin/updates.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache git bash >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run TestPluginProfileSignedLifecyclePreservesState"'
 
+# Prove Obey Voice install, failed start, upgrade, repair and uninstall with real files.
+obey-voice-container:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p bin
+    CGO_ENABLED=0 GOOS=linux GOARCH=$(go env GOARCH) go test -c -tags container_fs -o bin/obey-voice.test ./internal/app
+    out="$(docker run --rm -v "$PWD/bin/obey-voice.test:/proof:ro" alpine:3.21 sh -c 'apk add --no-cache git bash >/dev/null && su nobody -s /bin/sh -c "/proof -test.v -test.run ^TestObeyVoice"' 2>&1)" || { printf '%s\n' "$out"; exit 1; }
+    printf '%s\n' "$out"
+    for want in TestObeyVoiceLifecycle TestObeyVoiceInstallRefusals; do
+        grep -q -e "--- PASS: $want" <<<"$out" || { echo "$want did not run and pass" >&2; exit 1; }
+    done
+
 # Run benchmarks (single iteration; use -count=N for more)
 bench:
     go test -bench=. -benchtime=1x -run=^$ ./...

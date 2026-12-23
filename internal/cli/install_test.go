@@ -603,10 +603,13 @@ func TestInstall_HelpDescribesThreeBinarySuite(t *testing.T) {
 	if !strings.Contains(out, "camp, fest, and festival") {
 		t.Fatalf("expected three-binary suite copy in help, got:\n%s", out)
 	}
-	if !strings.Contains(out, "<festival|camp|fest|obey|app|namespace/camp-plugin|namespace/fest-plugin>") {
+	if !strings.Contains(out, "<festival|camp|fest|obey|obey-voice|app|namespace/camp-plugin|namespace/fest-plugin>") {
 		t.Fatalf("expected obey in the install target list, got:\n%s", out)
 	}
 	if !strings.Contains(out, "obey installs the obey daemon and the ob developer CLI") {
 		t.Fatalf("expected the obey target described in help, got:\n%s", out)
+	}
+	if !strings.Contains(out, "obey-voice installs the Obey Voice terminal app") {
+		t.Fatalf("expected the obey-voice target described in help, got:\n%s", out)
 	}
 }

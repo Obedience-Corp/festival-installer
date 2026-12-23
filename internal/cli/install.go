@@ -22,13 +22,15 @@ func NewInstallCommand() *cobra.Command {
 	var noIntegrations bool
 	var format string
 	cmd := &cobra.Command{
-		Use:   "install <festival|camp|fest|obey|app|namespace/camp-plugin|namespace/fest-plugin>",
+		Use:   "install <festival|camp|fest|obey|obey-voice|app|namespace/camp-plugin|namespace/fest-plugin>",
 		Short: "Install the festival suite (camp, fest, and festival)",
 		Long: "install installs the festival suite (camp, fest, and festival).\n\n" +
 			"The target is required. festival, camp, and fest all install the suite bundle;\n" +
 			"camp and fest are not published independently, so passing either one still installs\n" +
 			"the whole suite and prints a notice saying so.\n\n" +
 			"obey installs the obey daemon and the ob developer CLI as their own package.\n\n" +
+			"obey-voice installs the Obey Voice terminal app and its speech libraries. It refuses when another\n" +
+			"installer already provides obey-voice; --force adds a Festival-managed copy anyway.\n\n" +
 			"A namespace/camp-* or namespace/fest-* target selects that exact marketplace plugin.\n\n" +
 			"--no-restart applies to obey only. Installing over a running daemon restarts it so the\n" +
 			"supervised process is the version that was just placed, which marks every live session\n" +
@@ -38,7 +40,7 @@ func NewInstallCommand() *cobra.Command {
 			"the App's own installer on Windows, the deb through apt on Debian and Ubuntu, and the AppImage in ~/.local/bin elsewhere. " +
 			"Every download is checked against the signed marketplace and the App's own update signature before anything is placed. " +
 			"--format appimage or --format deb chooses the Linux format. Quit Festival App before installing over it.",
-		ValidArgs: []string{"festival", "camp", "fest", "obey", "app"},
+		ValidArgs: []string{"festival", "camp", "fest", "obey", "obey-voice", "app"},
 		Args:      cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target := args[0]
@@ -99,7 +101,7 @@ func NewInstallCommand() *cobra.Command {
 	cmd.Flags().StringVar(&channel, "channel", "stable", "release channel (stable|rc|dev)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "emit JSON output")
 	cmd.Flags().BoolVar(&allowUnverified, "allow-unverified", false, "allow installing unsigned content without prompting")
-	cmd.Flags().BoolVar(&force, "force", false, "install a hub copy even when a package-manager suite is already on PATH")
+	cmd.Flags().BoolVar(&force, "force", false, "install a hub copy even when another installer already provides the package")
 	cmd.Flags().BoolVar(&noRestart, "no-restart", false,
 		"install the new obey binaries without restarting the running daemon")
 	cmd.Flags().StringVar(&format, "format", "", "Linux only: install Festival App as appimage or deb")

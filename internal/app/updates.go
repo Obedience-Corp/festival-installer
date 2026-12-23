@@ -183,7 +183,7 @@ func checkPackageUpdate(ctx context.Context, entry ListEntry, vo source.VerifyOp
 	options := source.OptionsForSource(entry.Source, vo)
 	var url string
 	switch entry.PackageID {
-	case FestivalPackageID, ObeyPackageID:
+	case FestivalPackageID, ObeyPackageID, ObeyVoicePackageID:
 		resolved, resolveErr := resolveProduct(ctx, bp, p.Channel, options)
 		if resolveErr != nil {
 			return p, resolveErr
@@ -287,6 +287,8 @@ func UpdateInstalled(ctx context.Context, packageID string, opts UpdateOptions) 
 		return UpdateFestival(ctx, opts)
 	case ObeyPackageID:
 		return UpdateObey(ctx, opts)
+	case ObeyVoicePackageID:
+		return UpdateObeyVoice(ctx, opts)
 	default:
 		return UpdatePlugin(ctx, packageID, opts)
 	}
