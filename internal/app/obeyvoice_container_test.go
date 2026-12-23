@@ -297,3 +297,107 @@ func TestObeyVoiceInstallRefusals(t *testing.T) {
 		f.wantTree()
 	})
 }
+
+// fakeBrew keeps Homebrew's layout: bin/obey-voice links into Cellar/obey-voice.
+const fakeBrew = `#!/bin/sh
+prefix=$(dirname "$(dirname "$0")")
+echo "$*" >> "$prefix/calls"
+place() {
+	keg="$prefix/Cellar/obey-voice/$1"
+	mkdir -p "$keg"
+	printf '#!/bin/sh\necho "obey-voice version v%s"\n' "$1" > "$keg/obey-voice"
+	chmod +x "$keg/obey-voice"
+	ln -sf "$keg/obey-voice" "$prefix/bin/obey-voice"
+}
+[ -f "$prefix/broken" ] && { echo "Error: no network" >&2; exit 1; }
+case "$1" in
+install) place 1.0.0 ;;
+upgrade) [ -f "$prefix/newer" ] && place 1.1.0 ;;
+uninstall) rm -r "$prefix/bin/obey-voice" "$prefix/Cellar/obey-voice" ;;
+esac
+exit 0
+`
+
+func TestObeyVoiceThroughHomebrew(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("FESTIVAL_HOME", filepath.Join(home, "installer"))
+	t.Setenv("OBEY_INSTALLER_HOME", "")
+	prefix := t.TempDir()
+	bin := filepath.Join(prefix, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "brew"), []byte(fakeBrew), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOMEBREW_PREFIX", prefix)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	touch := func(name string) {
+		if err := os.WriteFile(filepath.Join(prefix, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install := func(opts InstallOptions) (InstallResult, error) {
+		return InstallTarget(t.Context(), "obey-voice", opts)
+	}
+	update := func() (UpdateResult, error) {
+		res, _, err := UpdateObeyVoice(t.Context(), UpdateOptions{})
+		return res, err
+	}
+
+	_, err := install(InstallOptions{With: "apt"})
+	wantCode(t, err, "E_INSTALL_WITH")
+	_, err = install(InstallOptions{With: "scoop"})
+	wantCode(t, err, "E_PACKAGE_MANAGER_MISSING")
+
+	var output bytes.Buffer
+	res, err := install(InstallOptions{With: "homebrew", PackageOutput: &output})
+	if err != nil || res.Version != "1.0.0" || res.Source != "homebrew" {
+		t.Fatalf("install = %+v, %v", res, err)
+	}
+	if !strings.Contains(output.String(), "running brew install obedience-corp/tap/obey-voice") {
+		t.Fatalf("output = %q", output.String())
+	}
+	_, err = install(InstallOptions{})
+	wantCode(t, err, "E_INSTALL_PACKAGE_CHANNEL")
+	if !strings.Contains(err.Error(), "through Homebrew") || !strings.Contains(err.Error(), "festival update obey-voice") {
+		t.Fatalf("error = %v", err)
+	}
+	list, err := ListInstalled(t.Context())
+	if err != nil || len(list.Packages) != 1 || list.Packages[0].Source != "homebrew" || list.Packages[0].Version != "1.0.0" {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	if got, err := update(); err != nil || got.Action != "current" || got.Version != "1.0.0" {
+		t.Fatalf("update = %+v, %v", got, err)
+	}
+	touch("newer")
+	if got, err := update(); err != nil || got.Action != "upgraded" || got.From != "1.0.0" || got.Version != "1.1.0" {
+		t.Fatalf("update = %+v, %v", got, err)
+	}
+	touch("broken")
+	_, err = update()
+	wantCode(t, err, "E_PACKAGE_MANAGER_FAILED")
+	if !strings.Contains(err.Error(), "no network") {
+		t.Fatalf("error hides Homebrew's reason: %v", err)
+	}
+	if err := os.Remove(filepath.Join(prefix, "broken")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := UninstallObeyVoice(t.Context(), nil); err != nil || len(got.Removed) != 1 {
+		t.Fatalf("uninstall = %+v, %v", got, err)
+	}
+	calls, err := os.ReadFile(filepath.Join(prefix, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(calls), "uninstall obedience-corp/tap/obey-voice\n") {
+		t.Fatalf("calls = %s", calls)
+	}
+	if got, err := update(); err != nil || got.Action != "absent" {
+		t.Fatalf("update after uninstall = %+v, %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "installer", "bin")); !os.IsNotExist(err) {
+		t.Fatalf("a Homebrew install left Festival files: %v", err)
+	}
+}

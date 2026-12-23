@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -27,6 +28,8 @@ type UpdateOptions struct {
 	Verify          source.VerifyOptions
 	Progress        ProgressFunc
 	Force           bool
+	// PackageOutput receives a package manager's own output.
+	PackageOutput io.Writer
 	// NoRestart suppresses the obey service restart an upgraded update would
 	// otherwise run. It is a no-op for the suite: nothing supervises camp,
 	// fest, or festival.

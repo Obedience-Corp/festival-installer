@@ -18,14 +18,22 @@ func NewUninstallCommand() *cobra.Command {
 		Short: "Remove an installer-managed package (receipt-owned files only)",
 		Long: "uninstall removes receipt-owned files only. app removes Festival App the way it was installed: " +
 			"the app bundle on macOS, the App's own uninstaller on Windows, apt-get remove for the deb, and the AppImage " +
-			"with its menu entry and icon on Linux. It refuses while Festival App is running.",
+			"with its menu entry and icon on Linux. It refuses while Festival App is running. " +
+			"An Obey Voice installed through Homebrew or Scoop is removed by that package manager.",
 		ValidArgs: []string{"festival", "camp", "fest", "obey", "obey-voice", "app"},
 		Args:      cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if app.IsAppTarget(args[0]) {
 				return runUninstallApp(cmd, asJSON)
 			}
-			res, warning, err := app.UninstallTarget(cmd.Context(), args[0])
+			var res app.UninstallResult
+			var warning string
+			var err error
+			if app.IsObeyVoiceTarget(args[0]) {
+				res, err = app.UninstallObeyVoice(cmd.Context(), cmd.ErrOrStderr())
+			} else {
+				res, warning, err = app.UninstallTarget(cmd.Context(), args[0])
+			}
 			if err != nil {
 				return err
 			}

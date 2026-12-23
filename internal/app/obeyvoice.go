@@ -36,6 +36,9 @@ func IsObeyVoiceTarget(target string) bool {
 
 // InstallObeyVoice installs the Obey Voice terminal app with its speech libraries.
 func InstallObeyVoice(ctx context.Context, opts InstallOptions) (InstallResult, error) {
+	if opts.With != "" {
+		return installObeyVoiceWith(ctx, opts.With, opts)
+	}
 	res, err := installObeyVoice(ctx, opts)
 	if err == nil {
 		res.Integrations = integrationAfterInstall(ctx, opts.NoIntegrations)
@@ -55,13 +58,8 @@ func installObeyVoice(ctx context.Context, opts InstallOptions) (InstallResult, 
 		return InstallResult{}, err
 	}
 	if !opts.Force && !managedToolchain(ctx) {
-		external, err := externalObeyVoice(ctx)
-		if err != nil {
+		if err := refuseExistingObeyVoice(ctx); err != nil {
 			return InstallResult{}, err
-		}
-		if external != "" {
-			return InstallResult{}, errpkg.New("E_INSTALL_PACKAGE_CHANNEL",
-				"obey-voice is already installed at "+external+"; update it the way it was installed, or pass --force to add a Festival-managed copy")
 		}
 	}
 
@@ -114,19 +112,6 @@ func resolveObeyVoice(ctx context.Context, sourceName, channel string, vo source
 			"Obey Voice is not published for "+runtime.GOOS+"/"+runtime.GOARCH)
 	}
 	return resolved, err
-}
-
-// externalObeyVoice is the obey-voice on PATH that this hub does not manage.
-func externalObeyVoice(ctx context.Context) (string, error) {
-	binDir, err := state.BinDir(ctx)
-	if err != nil {
-		return "", err
-	}
-	path, err := exec.LookPath(obeyVoiceBinary)
-	if err != nil || samePath(path, filepath.Join(binDir, executableName(obeyVoiceBinary))) {
-		return "", nil
-	}
-	return path, nil
 }
 
 // placeObeyVoice stages the program, its libraries and its notices under one
@@ -318,20 +303,12 @@ func UpdateObeyVoice(ctx context.Context, opts UpdateOptions) (UpdateResult, str
 	if err != nil {
 		return UpdateResult{}, "", err
 	}
-	result := UpdateResult{Package: ObeyVoicePackageID, Action: "absent"}
 	if !found {
 		if managedToolchain(ctx) {
 			return installManagedUpdate(ctx, obeyVoiceBinary, opts)
 		}
-		external, err := externalObeyVoice(ctx)
-		if err != nil {
-			return UpdateResult{}, "", err
-		}
-		if external != "" {
-			result.Action = "unmanaged"
-			result.Upgrade = "found at " + external + "; update it the way it was installed"
-		}
-		return result, "", nil
+		result, err := updateExternalObeyVoice(ctx, opts)
+		return result, "", err
 	}
 	if err := validatePluginReceiptVersion(receipt); err != nil {
 		return UpdateResult{}, "", err
@@ -355,7 +332,7 @@ func UpdateObeyVoice(ctx context.Context, opts UpdateOptions) (UpdateResult, str
 	if err != nil {
 		return UpdateResult{}, "", err
 	}
-	result.Version, result.Latest = receipt.Version, resolved.version
+	result := UpdateResult{Package: ObeyVoicePackageID, Version: receipt.Version, Latest: resolved.version}
 	newer := installer.VersionLess(receipt.Version, resolved.version)
 	if !newer && (intact || installer.VersionLess(resolved.version, receipt.Version)) {
 		result.Action = "current"
