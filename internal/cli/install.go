@@ -21,6 +21,7 @@ func NewInstallCommand() *cobra.Command {
 	var noRestart bool
 	var noIntegrations bool
 	var format string
+	var with string
 	cmd := &cobra.Command{
 		Use:   "install <festival|camp|fest|obey|obey-voice|app|namespace/camp-plugin|namespace/fest-plugin>",
 		Short: "Install the festival suite (camp, fest, and festival)",
@@ -29,8 +30,10 @@ func NewInstallCommand() *cobra.Command {
 			"camp and fest are not published independently, so passing either one still installs\n" +
 			"the whole suite and prints a notice saying so.\n\n" +
 			"obey installs the obey daemon and the ob developer CLI as their own package.\n\n" +
-			"obey-voice installs the Obey Voice terminal app and its speech libraries. It refuses when another\n" +
-			"installer already provides obey-voice; --force adds a Festival-managed copy anyway.\n\n" +
+			"obey-voice installs the Obey Voice terminal app and its speech libraries. --with homebrew or\n" +
+			"--with scoop has that package manager install it instead. An Obey Voice from Homebrew or Scoop\n" +
+			"stays theirs: festival update and uninstall run the package manager's own commands. --force adds\n" +
+			"a Festival-managed copy beside it.\n\n" +
 			"A namespace/camp-* or namespace/fest-* target selects that exact marketplace plugin.\n\n" +
 			"--no-restart applies to obey only. Installing over a running daemon restarts it so the\n" +
 			"supervised process is the version that was just placed, which marks every live session\n" +
@@ -51,6 +54,9 @@ func NewInstallCommand() *cobra.Command {
 			if format != "" {
 				return errpkg.New("E_APP_FORMAT_UNSUPPORTED", "--format applies only to festival install app")
 			}
+			if with != "" && !app.IsObeyVoiceTarget(target) {
+				return errpkg.New("E_INSTALL_WITH", "--with applies only to festival install obey-voice")
+			}
 			if err := app.ValidateChannel(channel); err != nil {
 				return err
 			}
@@ -69,6 +75,8 @@ func NewInstallCommand() *cobra.Command {
 				Channel:        channel,
 				Verify:         vo,
 				Force:          force,
+				With:           with,
+				PackageOutput:  cmd.ErrOrStderr(),
 				NoRestart:      noRestart,
 				NoIntegrations: noIntegrations,
 			})
@@ -104,6 +112,7 @@ func NewInstallCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&force, "force", false, "install a hub copy even when another installer already provides the package")
 	cmd.Flags().BoolVar(&noRestart, "no-restart", false,
 		"install the new obey binaries without restarting the running daemon")
+	cmd.Flags().StringVar(&with, "with", "", "obey-voice only: install with homebrew or scoop")
 	cmd.Flags().StringVar(&format, "format", "", "Linux only: install Festival App as appimage or deb")
 	cmd.Flags().BoolVar(&noIntegrations, "no-shell-setup", false, "disable automatic terminal integration (remembered across updates)")
 	return cmd

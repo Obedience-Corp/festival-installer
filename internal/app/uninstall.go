@@ -39,7 +39,8 @@ func uninstallTarget(ctx context.Context, target string) (UninstallResult, strin
 	}
 	packageID := FestivalPackageID
 	if IsObeyVoiceTarget(target) {
-		packageID = ObeyVoicePackageID
+		res, err := UninstallObeyVoice(ctx, nil)
+		return res, "", err
 	} else if strings.Contains(target, "/") {
 		selected, err := ParsePluginTarget(target)
 		if err != nil {

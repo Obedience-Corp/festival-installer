@@ -139,6 +139,7 @@ func runUpdateObeyVoice(cmd *cobra.Command, channel string, vo source.VerifyOpti
 		ChannelOverride: channel,
 		Verify:          vo,
 		Progress:        prog.Func(),
+		PackageOutput:   prog.Writer(cmd.ErrOrStderr()),
 	})
 	prog.Stop()
 	if err != nil {
