@@ -124,12 +124,32 @@ func managedBinOnPathFrom(origin SuiteOrigin, setup SetupState) DoctorCheck {
 	}
 }
 
-// noMarketplacesMessage names the command that fixes it. doctor deliberately
+// noMarketplacesMessage is reported as ok: a fresh install has no marketplace
+// until a command needs one, and nothing is broken. doctor deliberately
 // does not seed the official marketplace itself: seeding creates the installer
 // home and performs a git clone, and doctor is a read-only health check that
 // must not mkdir a home (internal/app/list_readonly_test.go pins that). browse
 // and marketplace list are the seeding paths, so doctor points at one.
-const noMarketplacesMessage = "no marketplaces registered; run 'festival browse' to fetch the official marketplace"
+const noMarketplacesMessage = "no marketplace fetched yet; 'festival browse' fetches the official one"
+
+// removedMarketplacesMessage covers a home whose marketplaces were removed. The
+// official one is only ever seeded once, so browse will not bring it back.
+const removedMarketplacesMessage = "no marketplaces registered; add one with 'festival marketplace add <url>'"
+
+// officialSeedAttempted reports whether the one-time official seed already ran.
+// It never creates the installer home.
+func officialSeedAttempted(ctx context.Context) (bool, error) {
+	home, err := state.Home(ctx)
+	if err != nil {
+		return false, err
+	}
+	db, ok, err := state.OpenDBIfExists(ctx, home)
+	if err != nil || !ok {
+		return false, err
+	}
+	defer func() { _ = db.Close(ctx) }()
+	return state.SeedMarkerExists(ctx, db.Raw(), state.OfficialSeedKey)
+}
 
 func checkSourcesReachable(ctx context.Context) DoctorCheck {
 	c := DoctorCheck{ID: "sources_reachable"}
@@ -149,7 +169,18 @@ func checkSourcesReachable(ctx context.Context) DoctorCheck {
 	}
 	switch {
 	case len(views) == 0:
-		c.Status = DoctorWarn
+		seeded, err := officialSeedAttempted(ctx)
+		if err != nil {
+			c.Status = DoctorFail
+			c.Message = err.Error()
+			return c
+		}
+		if seeded {
+			c.Status = DoctorWarn
+			c.Message = removedMarketplacesMessage
+			return c
+		}
+		c.Status = DoctorOK
 		c.Message = noMarketplacesMessage
 	case len(broken) > 0:
 		c.Status = DoctorFail
@@ -232,8 +263,8 @@ func marketplaceTrustFrom(views []source.ListView) DoctorCheck {
 	}
 	switch {
 	case len(views) == 0:
-		c.Status = DoctorWarn
-		c.Message = "no marketplaces registered"
+		c.Status = DoctorOK
+		c.Message = "no marketplaces to verify"
 	case len(officialUnverified) > 0:
 		c.Status = DoctorFail
 		c.Message = "official marketplace metadata is not signed or does not verify: " +

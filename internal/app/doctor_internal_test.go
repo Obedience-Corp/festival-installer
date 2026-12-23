@@ -62,8 +62,8 @@ func TestMarketplaceTrustFrom(t *testing.T) {
 		{
 			name:       "no sources registered",
 			views:      nil,
-			wantStatus: "warn",
-			wantNames:  []string{"no marketplaces registered"},
+			wantStatus: "ok",
+			wantNames:  []string{"no marketplaces to verify"},
 		},
 		{
 			name: "official and third party both verified",
