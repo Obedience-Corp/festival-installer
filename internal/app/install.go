@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -71,6 +72,10 @@ type InstallOptions struct {
 	Verify   source.VerifyOptions
 	Progress ProgressFunc
 	Force    bool
+	// With names the package manager that installs and then owns Obey Voice.
+	With string
+	// PackageOutput receives a package manager's own output.
+	PackageOutput io.Writer
 	// NoRestart suppresses the obey service restart an install over a running
 	// daemon would otherwise run. It is a no-op for the suite: nothing
 	// supervises camp, fest, or festival.

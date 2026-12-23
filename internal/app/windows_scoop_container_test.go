@@ -129,3 +129,32 @@ func TestWindowsScoopShimRejectsUnownedPaths(t *testing.T) {
 	}
 	checkLeftover("manifest does not own shim")
 }
+
+// Obey Voice's manifest names its one program as a string, not a list.
+func TestWindowsScoopOwnsObeyVoice(t *testing.T) {
+	root := t.TempDir()
+	shims, appDir := filepath.Join(root, "shims"), filepath.Join(root, "apps", "obey-voice", "current")
+	target := filepath.Join(appDir, "obey-voice.exe")
+	for path, body := range map[string]string{
+		target: "exe",
+		filepath.Join(appDir, "scoop-manifest.json"): `{"architecture":{"64bit":{}},"bin":"obey-voice.exe"}`,
+		filepath.Join(shims, "obey-voice.exe"):       "scoop shim",
+		filepath.Join(shims, "obey-voice.shim"):      "path = \"" + target + "\"\r\n",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("FESTIVAL_HOME", filepath.Join(root, "hub"))
+	t.Setenv("PATH", shims)
+	found, ok, err := externalObeyVoice(t.Context())
+	if err != nil || !ok || found.Flavor != FlavorScoop {
+		t.Fatalf("copy = %+v, %v, %v", found, ok, err)
+	}
+	if scoopOwnsApp(filepath.Join(shims, "obey-voice.exe"), "festival") {
+		t.Fatal("another Scoop app claimed obey-voice")
+	}
+}

@@ -139,6 +139,9 @@ func checkPackageUpdate(ctx context.Context, entry ListEntry, vo source.VerifyOp
 			p.Latest, err = LookupLatestSuite(ctx, p.Channel)
 			return p, err
 		}
+		if entry.PackageID == ObeyVoicePackageID {
+			p.Detail = "Run `festival update obey-voice` to update it through its package manager."
+		}
 		return p, nil
 	}
 	if entry.PackageID == AppPackageID {

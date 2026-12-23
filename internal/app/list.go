@@ -1,7 +1,9 @@
 package app
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sort"
 	"time"
 
@@ -16,6 +18,19 @@ func ListInstalled(ctx context.Context) (ListResult, error) {
 	if err := ctx.Err(); err != nil {
 		return ListResult{}, err
 	}
+	list, err := listInstalled(ctx)
+	if err != nil || managedToolchain(ctx) {
+		return list, err
+	}
+	owned := slices.ContainsFunc(list.Packages, func(p ListEntry) bool { return p.PackageID == ObeyVoicePackageID })
+	if entry, ok := externalObeyVoiceEntry(ctx); ok && !owned {
+		list.Packages = append(list.Packages, entry)
+		slices.SortFunc(list.Packages, func(a, b ListEntry) int { return cmp.Compare(a.PackageID, b.PackageID) })
+	}
+	return list, nil
+}
+
+func listInstalled(ctx context.Context) (ListResult, error) {
 	origin, _ := DetectSuite(ctx)
 	synth, haveSynth := syntheticSuiteEntry(origin)
 

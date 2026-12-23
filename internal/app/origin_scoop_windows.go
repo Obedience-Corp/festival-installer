@@ -12,6 +12,16 @@ import (
 // matching executable in this installation's festival app and that installed
 // manifest declares the executable. A path ending in shims alone is not proof.
 func scoopOwns(path string) bool {
+	name := filepath.Base(path)
+	base := strings.TrimSuffix(name, filepath.Ext(name))
+	if !strings.EqualFold(base, "camp") && !strings.EqualFold(base, "fest") && !strings.EqualFold(base, "festival") {
+		return false
+	}
+	return scoopOwnsApp(path, "festival")
+}
+
+// scoopOwnsApp applies the same proof to the executables of any Scoop app.
+func scoopOwnsApp(path, app string) bool {
 	shimDir := filepath.Dir(path)
 	if !strings.EqualFold(filepath.Base(shimDir), "shims") {
 		return false
@@ -21,15 +31,12 @@ func scoopOwns(path string) bool {
 		return false
 	}
 	base := strings.TrimSuffix(name, filepath.Ext(name))
-	if !strings.EqualFold(base, "camp") && !strings.EqualFold(base, "fest") && !strings.EqualFold(base, "festival") {
-		return false
-	}
 	shim, err := os.ReadFile(filepath.Join(shimDir, strings.ToLower(base)+".shim"))
 	if err != nil {
 		return false
 	}
 	target := scoopShimTarget(string(shim))
-	appDir := filepath.Join(filepath.Dir(shimDir), "apps", "festival", "current")
+	appDir := filepath.Join(filepath.Dir(shimDir), "apps", app, "current")
 	wantTarget := filepath.Join(appDir, name)
 	if !filepath.IsAbs(target) || !strings.EqualFold(filepath.Clean(target), filepath.Clean(wantTarget)) || !fileExists(target) {
 		return false
@@ -56,12 +63,24 @@ func scoopShimTarget(data string) string {
 	return ""
 }
 
+// scoopBinaries accepts both forms Scoop allows for bin: one name or a list.
+type scoopBinaries []string
+
+func (b *scoopBinaries) UnmarshalJSON(data []byte) error {
+	var one string
+	if json.Unmarshal(data, &one) == nil {
+		*b = scoopBinaries{one}
+		return nil
+	}
+	return json.Unmarshal(data, (*[]string)(b))
+}
+
 func scoopManifestHasBinary(data []byte, name string) bool {
 	var manifest struct {
-		Bin          []string `json:"bin"`
+		Bin          scoopBinaries `json:"bin"`
 		Architecture struct {
 			AMD64 struct {
-				Bin []string `json:"bin"`
+				Bin scoopBinaries `json:"bin"`
 			} `json:"64bit"`
 		} `json:"architecture"`
 	}
