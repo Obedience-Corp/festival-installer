@@ -38,7 +38,9 @@ func uninstallTarget(ctx context.Context, target string) (UninstallResult, strin
 		return res.uninstallResult(), "", err
 	}
 	packageID := FestivalPackageID
-	if strings.Contains(target, "/") {
+	if IsObeyVoiceTarget(target) {
+		packageID = ObeyVoicePackageID
+	} else if strings.Contains(target, "/") {
 		selected, err := ParsePluginTarget(target)
 		if err != nil {
 			return UninstallResult{}, "", err
@@ -59,7 +61,7 @@ func uninstallTarget(ctx context.Context, target string) (UninstallResult, strin
 		case "obey":
 			return uninstallObey(ctx)
 		default:
-			return UninstallResult{}, "", errpkg.New("E_UNINSTALL_TARGET", "unknown uninstall target "+target+" (expected festival, camp, fest, obey, app, or a camp-*/fest-* plugin)")
+			return UninstallResult{}, "", errpkg.New("E_UNINSTALL_TARGET", "unknown uninstall target "+target+" (expected festival, camp, fest, obey, obey-voice, app, or a camp-*/fest-* plugin)")
 		}
 	}
 	res, err := UninstallPackage(ctx, packageID)
@@ -210,6 +212,9 @@ func UninstallPackage(ctx context.Context, packageID string) (UninstallResult, e
 		if packageID == ObeyPackageID && isTerminalInputPayloadPath(f.Path, binDir) {
 			continue
 		}
+		if packageID == ObeyVoicePackageID && isObeyVoicePayloadPath(f.Path, binDir) {
+			continue
+		}
 		if err := assertWithinManagedRoots(f.Path, binDir, pluginRoot); err != nil {
 			return UninstallResult{}, err
 		}
@@ -221,6 +226,9 @@ func UninstallPackage(ctx context.Context, packageID string) (UninstallResult, e
 			return UninstallResult{}, err
 		}
 		removed = append(removed, f.Path)
+	}
+	if packageID == ObeyVoicePackageID {
+		pruneObeyVoiceDirs(binDir)
 	}
 	if pluginRoot != "" {
 		pruneEmptyPluginDirs(rec.OwnedFiles, pluginRoot)
