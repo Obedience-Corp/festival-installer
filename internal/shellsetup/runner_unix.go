@@ -9,8 +9,13 @@ import (
 	"syscall"
 )
 
+// prepareCommand gives the child its own session, so it has no controlling
+// terminal. In a new process group of the caller's session, an interactive
+// bash or zsh is stopped by the kernel when it reaches for the terminal
+// festival runs in, and never finishes. A session leader also leads its process
+// group, so cancelling still ends the background children it started.
 func prepareCommand(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return os.ErrProcessDone
